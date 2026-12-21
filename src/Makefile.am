@@ -343,6 +343,8 @@ libbitcoin_server_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 libbitcoin_server_a_SOURCES = \
   addrdb.cpp \
   addrman.cpp \
+  assets/assetdb.cpp \
+  assets/protocol.cpp \
   banman.cpp \
   blockencodings.cpp \
   blockfilter.cpp \
@@ -375,6 +377,7 @@ libbitcoin_server_a_SOURCES = \
   policy/settings.cpp \
   pow.cpp \
   rest.cpp \
+  rpc/assets.cpp \
   rpc/blockchain.cpp \
   rpc/mining.cpp \
   rpc/misc.cpp \
@@ -726,7 +729,7 @@ pudimcoin_wallet_SOURCES = bitcoin-wallet.cpp
 pudimcoin_wallet_CPPFLAGS = $(pudimcoin_bin_cppflags)
 pudimcoin_wallet_CXXFLAGS = $(pudimcoin_bin_cxxflags)
 pudimcoin_wallet_LDFLAGS = $(pudimcoin_bin_ldflags)
-pudimcoin_wallet_LDADD = $(LIBBITCOIN_WALLET_TOOL) $(pudimcoin_bin_ldadd)
+pudimcoin_wallet_LDADD = $(LIBBITCOIN_WALLET_TOOL) $(LIBBITCOIN_WALLET) $(LIBBITCOIN_SERVER) $(pudimcoin_bin_ldadd)
 
 if TARGET_WINDOWS
 pudimcoin_wallet_SOURCES += bitcoin-wallet-res.rc

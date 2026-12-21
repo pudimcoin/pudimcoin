@@ -306,9 +306,9 @@ public:
 
         UpdateActivationParametersFromArgs(args);
 
-        genesis = CreateGenesisBlock(1621362600, 253274, 0x1e0ffff0, 1, 10000 * COIN);
+        genesis = CreateGenesisBlock(1621362600, 1, 0x207fffff, 1, 10000 * COIN);
         consensus.hashGenesisBlock = genesis.GetHash();
-        assert(consensus.hashGenesisBlock == uint256S("0x9d0292e3a1dbe21c89cd5dbafac39d2c63a6164627ddcca364e469a79264d9ff"));
+        assert(consensus.hashGenesisBlock == uint256S("0xc18fd6d6dc601b2cca424742cdf5df8df88655cb64b907c4e6656b061bd7ed55"));
         assert(genesis.hashMerkleRoot == uint256S("0xf64c4b133c61daae5030b02de63b381a056afe6ca7478316109d07591d6a4e74"));
 
         vFixedSeeds.clear(); //!< Regtest mode doesn't have any fixed seeds.
@@ -321,7 +321,7 @@ public:
 
         checkpointData = {
             {
-                {0, uint256S("0x9d0292e3a1dbe21c89cd5dbafac39d2c63a6164627ddcca364e469a79264d9ff")},
+                {0, uint256S("0xc18fd6d6dc601b2cca424742cdf5df8df88655cb64b907c4e6656b061bd7ed55")},
             }
         };
 

@@ -6,6 +6,7 @@
 #include <validation.h>
 
 #include <arith_uint256.h>
+#include <assets/assetdb.h>
 #include <chain.h>
 #include <chainparams.h>
 #include <checkqueue.h>
@@ -1024,6 +1025,13 @@ bool MemPoolAccept::ConsensusScriptChecks(ATMPArgs& args, Workspace& ws, Precomp
                 __func__, hash.ToString(), state.ToString());
     }
 
+    if (assets::g_assetdb) {
+        std::string asset_err;
+        if (!assets::g_assetdb->CheckTransaction(tx, asset_err)) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, asset_err);
+        }
+    }
+
     return true;
 }
 
@@ -1854,6 +1862,14 @@ DisconnectResult CChainState::DisconnectBlock(const CBlock& block, const CBlockI
         }
     }
 
+    if (assets::g_assetdb) {
+        std::string asset_err;
+        if (!assets::g_assetdb->DisconnectBlock(pindex->GetBlockHash(), asset_err)) {
+            error("DisconnectBlock(): Failed to disconnect asset block: %s", asset_err);
+            return DISCONNECT_FAILED;
+        }
+    }
+
     // move best block pointer to prevout block
     view.SetBestBlock(pindex->pprev->GetBlockHash());
 
@@ -2299,6 +2315,14 @@ bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state,
     // MWEB: Check activation
     if (!MWEB::Node::ConnectBlock(block, chainparams.GetConsensus(), pindex->pprev, blockundo, *view.GetMWEBCacheView(), state)) {
         return false;
+    }
+
+    if (assets::g_assetdb) {
+        std::string asset_err;
+        if (!assets::g_assetdb->ConnectBlock(block, pindex->GetBlockHash(), pindex->nHeight, fJustCheck, asset_err)) {
+            LogPrintf("ERROR: ConnectBlock(): %s\n", asset_err);
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, asset_err);
+        }
     }
 
     if (fJustCheck)

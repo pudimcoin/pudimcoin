@@ -4,6 +4,8 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <amount.h>
+#include <assets/assetdb.h>
+#include <assets/protocol.h>
 #include <core_io.h>
 #include <interfaces/chain.h>
 #include <key_io.h>
@@ -401,9 +403,20 @@ void ParseRecipients(const UniValue& address_amounts, const UniValue& subtract_f
     std::set<CTxDestination> destinations;
     int i = 0;
     for (const std::string& address: address_amounts.getKeys()) {
-        CTxDestination dest = DecodeDestination(address);
+        CTxDestination dest;
+        if (!address.empty() && address[0] == '@') {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            assets::NicknameRecord rec;
+            if (!assets::g_assetdb->GetNickname(address, rec) || !ExtractDestination(rec.owner_script, dest)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Nickname not found: ") + address);
+            }
+        } else {
+            dest = DecodeDestination(address);
+        }
         if (!IsValidDestination(dest)) {
-            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid Litecoin address: ") + address);
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid Pudimcoin address: ") + address);
         }
 
         if (destinations.count(dest)) {
@@ -4738,6 +4751,288 @@ RPCHelpMan removeprunedfunds();
 RPCHelpMan importmulti();
 RPCHelpMan importdescriptors();
 
+static RPCHelpMan registernickname()
+{
+    return RPCHelpMan{"registernickname",
+        "\nRegister a unique Pudimcoin @nickname on-chain (burns 50 PUDIM).\n" + HELP_REQUIRING_PASSPHRASE,
+        {
+            {"nickname", RPCArg::Type::STR, RPCArg::Optional::NO, "Nickname to register (3-30 chars: a-z, 0-9, _, -, .)."},
+            {"address", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Optional owner address (defaults to a new wallet address)."},
+        },
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::STR, "nickname", "Registered @nickname"},
+                {RPCResult::Type::STR, "address", "Owner address"},
+                {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
+                {RPCResult::Type::STR_AMOUNT, "burn_fee", "Amount burned in PUDIM"},
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("registernickname", "\"@rafael\"")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            EnsureWalletIsUnlocked(pwallet);
+            if (pwallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, "Error: Private keys are disabled for this wallet");
+            }
+
+            const std::string norm = assets::NormalizeNickname(request.params[0].get_str());
+            if (!assets::IsValidNickname(norm)) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid nickname format (3-30 chars: a-z, 0-9, _, -, .)");
+            }
+            if (assets::g_assetdb->NicknameExists(norm)) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Nickname already registered");
+            }
+
+            CTxDestination dest;
+            if (!request.params[1].isNull() && !request.params[1].get_str().empty()) {
+                dest = DecodeDestination(request.params[1].get_str());
+                if (!IsValidDestination(dest)) {
+                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Pudimcoin address");
+                }
+            } else {
+                std::string err;
+                if (!pwallet->GetNewDestination(pwallet->m_default_address_type, "@" + norm, dest, err)) {
+                    throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, err);
+                }
+            }
+
+            const CScript op_return = assets::BuildNicknameOpReturn(assets::AssetOpCode::NICK_REGISTER, norm);
+            std::vector<CRecipient> recipients;
+            recipients.push_back({DestinationAddr(op_return), assets::NICKNAME_BURN_FEE, false});
+            recipients.push_back({DestinationAddr(dest), assets::ASSET_UTXO_VALUE, false});
+
+            CCoinControl coin_control;
+            CAmount nFeeRequired = 0;
+            int nChangePosRet = 2;
+            bilingual_str error;
+            CTransactionRef tx;
+            FeeCalculation fee_calc_out;
+            if (!pwallet->CreateTransaction(recipients, tx, nFeeRequired, nChangePosRet, error, coin_control, fee_calc_out, true)) {
+                throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, error.original);
+            }
+            mapValue_t map_value;
+            map_value["comment"] = "Register @" + norm;
+            pwallet->CommitTransaction(tx, std::move(map_value), {});
+
+            UniValue res(UniValue::VOBJ);
+            res.pushKV("nickname", "@" + norm);
+            res.pushKV("address", EncodeDestination(dest));
+            res.pushKV("txid", tx->GetHash().GetHex());
+            res.pushKV("burn_fee", ValueFromAmount(assets::NICKNAME_BURN_FEE));
+            return res;
+        },
+    };
+}
+
+static RPCHelpMan transfernickname()
+{
+    return RPCHelpMan{"transfernickname",
+        "\nTransfer ownership of a @nickname you own to another address (or update your receiving address).\n" + HELP_REQUIRING_PASSPHRASE,
+        {
+            {"nickname", RPCArg::Type::STR, RPCArg::Optional::NO, "The @nickname to transfer."},
+            {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "Destination Pudimcoin address or @nickname."},
+        },
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::STR, "nickname", "Transferred @nickname"},
+                {RPCResult::Type::STR, "address", "New owner address"},
+                {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("transfernickname", "\"@rafael\" \"" + EXAMPLE_ADDRESS[0] + "\"")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            EnsureWalletIsUnlocked(pwallet);
+
+            const std::string norm = assets::NormalizeNickname(request.params[0].get_str());
+            assets::NicknameRecord rec;
+            if (!assets::g_assetdb->GetNickname(norm, rec)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Nickname not found or inactive");
+            }
+
+            const std::string dest_str = request.params[1].get_str();
+            CTxDestination dest;
+            if (!dest_str.empty() && dest_str[0] == '@') {
+                assets::NicknameRecord dest_rec;
+                if (!assets::g_assetdb->GetNickname(dest_str, dest_rec) || !ExtractDestination(dest_rec.owner_script, dest)) {
+                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Destination nickname not found");
+                }
+            } else {
+                dest = DecodeDestination(dest_str);
+            }
+            if (!IsValidDestination(dest)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid destination address");
+            }
+
+            const CScript op_return = assets::BuildNicknameOpReturn(assets::AssetOpCode::NICK_TRANSFER, norm);
+            std::vector<CRecipient> recipients;
+            recipients.push_back({DestinationAddr(op_return), 0, false});
+            recipients.push_back({DestinationAddr(dest), assets::ASSET_UTXO_VALUE, false});
+
+            CCoinControl coin_control;
+            coin_control.Select(rec.outpoint);
+            coin_control.fAllowOtherInputs = true;
+
+            CAmount nFeeRequired = 0;
+            int nChangePosRet = 2;
+            bilingual_str error;
+            CTransactionRef tx;
+            FeeCalculation fee_calc_out;
+            if (!pwallet->CreateTransaction(recipients, tx, nFeeRequired, nChangePosRet, error, coin_control, fee_calc_out, true)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, error.original);
+            }
+            mapValue_t map_value;
+            map_value["comment"] = "Transfer @" + norm;
+            pwallet->CommitTransaction(tx, std::move(map_value), {});
+
+            UniValue res(UniValue::VOBJ);
+            res.pushKV("nickname", "@" + norm);
+            res.pushKV("address", EncodeDestination(dest));
+            res.pushKV("txid", tx->GetHash().GetHex());
+            return res;
+        },
+    };
+}
+
+static RPCHelpMan burnnickname()
+{
+    return RPCHelpMan{"burnnickname",
+        "\nPermanently burn a @nickname you own.\n" + HELP_REQUIRING_PASSPHRASE,
+        {
+            {"nickname", RPCArg::Type::STR, RPCArg::Optional::NO, "The @nickname to burn."},
+        },
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::STR, "nickname", "Burned @nickname"},
+                {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("burnnickname", "\"@rafael\"")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            EnsureWalletIsUnlocked(pwallet);
+
+            const std::string norm = assets::NormalizeNickname(request.params[0].get_str());
+            assets::NicknameRecord rec;
+            if (!assets::g_assetdb->GetNickname(norm, rec)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Nickname not found or inactive");
+            }
+
+            const CScript op_return = assets::BuildNicknameOpReturn(assets::AssetOpCode::NICK_BURN, norm);
+            std::vector<CRecipient> recipients;
+            recipients.push_back({DestinationAddr(op_return), 0, false});
+
+            CCoinControl coin_control;
+            coin_control.Select(rec.outpoint);
+            coin_control.fAllowOtherInputs = true;
+
+            CAmount nFeeRequired = 0;
+            int nChangePosRet = 1;
+            bilingual_str error;
+            CTransactionRef tx;
+            FeeCalculation fee_calc_out;
+            if (!pwallet->CreateTransaction(recipients, tx, nFeeRequired, nChangePosRet, error, coin_control, fee_calc_out, true)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, error.original);
+            }
+            mapValue_t map_value;
+            map_value["comment"] = "Burn @" + norm;
+            pwallet->CommitTransaction(tx, std::move(map_value), {});
+
+            UniValue res(UniValue::VOBJ);
+            res.pushKV("nickname", "@" + norm);
+            res.pushKV("txid", tx->GetHash().GetHex());
+            return res;
+        },
+    };
+}
+
+static RPCHelpMan listmynicknames()
+{
+    return RPCHelpMan{"listmynicknames",
+        "\nList active @nicknames owned by this wallet.\n",
+        {},
+        RPCResult{
+            RPCResult::Type::ARR, "", "",
+            {
+                {RPCResult::Type::OBJ, "", "",
+                    {
+                        {RPCResult::Type::STR, "nickname", "Formatted @nickname"},
+                        {RPCResult::Type::STR, "address", "Owner address"},
+                        {RPCResult::Type::STR_HEX, "txid", "Asset UTXO txid"},
+                        {RPCResult::Type::NUM, "vout", "Asset UTXO vout"},
+                        {RPCResult::Type::NUM, "registered_height", "Registration block height"},
+                    }
+                }
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("listmynicknames", "")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            UniValue arr(UniValue::VARR);
+            for (const auto& rec : assets::g_assetdb->ListNicknames(10000, 0)) {
+                if (pwallet->IsMine(DestinationAddr(rec.owner_script)) != ISMINE_NO) {
+                    CTxDestination dest;
+                    UniValue obj(UniValue::VOBJ);
+                    obj.pushKV("nickname", "@" + rec.nickname);
+                    obj.pushKV("address", ExtractDestination(rec.owner_script, dest) ? EncodeDestination(dest) : "");
+                    obj.pushKV("txid", rec.outpoint.hash.GetHex());
+                    obj.pushKV("vout", static_cast<int>(rec.outpoint.n));
+                    obj.pushKV("registered_height", rec.registered_height);
+                    arr.push_back(std::move(obj));
+                }
+            }
+            return arr;
+        },
+    };
+}
+
 Span<const CRPCCommand> GetWalletRPCCommands()
 {
 // clang-format off
@@ -4750,6 +5045,10 @@ static const CRPCCommand commands[] =
     { "wallet",             "addmultisigaddress",               &addmultisigaddress,            {"nrequired","keys","label","address_type"} },
     { "wallet",             "backupwallet",                     &backupwallet,                  {"destination"} },
     { "wallet",             "bumpfee",                          &bumpfee,                       {"txid", "options"} },
+    { "wallet",             "burnnickname",                     &burnnickname,                  {"nickname"} },
+    { "wallet",             "listmynicknames",                  &listmynicknames,               {} },
+    { "wallet",             "registernickname",                 &registernickname,              {"nickname", "address"} },
+    { "wallet",             "transfernickname",                 &transfernickname,              {"nickname", "address"} },
     { "wallet",             "psbtbumpfee",                      &psbtbumpfee,                   {"txid", "options"} },
     { "wallet",             "createwallet",                     &createwallet,                  {"wallet_name", "disable_private_keys", "blank", "passphrase", "avoid_reuse", "descriptors", "load_on_startup"} },
     { "wallet",             "dumpprivkey",                      &dumpprivkey,                   {"address"}  },

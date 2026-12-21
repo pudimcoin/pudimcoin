@@ -5,6 +5,8 @@
 
 #include <wallet/wallet.h>
 
+#include <assets/assetdb.h>
+
 #include <chainparams.h>
 #include <chain.h>
 #include <consensus/consensus.h>
@@ -2718,6 +2720,14 @@ void CWallet::AvailableCoins(std::vector<COutputCoin>& vCoins, bool fOnlySafe, c
 
             if (IsLockedCoin(output.GetIndex()))
                 continue;
+
+            if (!output.IsMWEB() && assets::g_assetdb) {
+                const OutputIndex& idx = output.GetIndex();
+                if (assets::g_assetdb->IsAssetOutPoint(boost::get<COutPoint>(idx)) &&
+                    (!coinControl || !coinControl->IsSelected(idx))) {
+                    continue;
+                }
+            }
 
             if (IsSpent(output.GetIndex()))
                 continue;

@@ -11,6 +11,7 @@
 
 #include <addrman.h>
 #include <amount.h>
+#include <assets/assetdb.h>
 #include <banman.h>
 #include <blockfilter.h>
 #include <chain.h>
@@ -289,6 +290,7 @@ void Shutdown(NodeContext& node)
             }
         }
         pblocktree.reset();
+        assets::g_assetdb.reset();
     }
     for (const auto& client : node.chain_clients) {
         client->stop();
@@ -1615,6 +1617,8 @@ bool AppInitMain(const util::Ref& context, NodeContext& node, interfaces::BlockA
                 // fails if it's still open from the previous loop. Close it first:
                 pblocktree.reset();
                 pblocktree.reset(new CBlockTreeDB(nBlockTreeDBCache, false, fReset));
+                assets::g_assetdb.reset();
+                assets::g_assetdb.reset(new assets::CAssetDB(1 << 20, false, fReset));
 
                 if (fReset) {
                     pblocktree->WriteReindexing(true);
