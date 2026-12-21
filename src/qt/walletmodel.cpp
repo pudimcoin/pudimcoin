@@ -18,11 +18,14 @@
 #include <qt/sendcoinsdialog.h>
 #include <qt/transactiontablemodel.h>
 
+#include <assets/assetdb.h>
+#include <assets/protocol.h>
 #include <interfaces/handler.h>
 #include <interfaces/node.h>
 #include <key_io.h>
 #include <node/ui_interface.h>
 #include <psbt.h>
+#include <script/standard.h>
 #include <util/system.h> // for GetBoolArg
 #include <util/translation.h>
 #include <wallet/coincontrol.h>
@@ -138,9 +141,26 @@ void WalletModel::updateWatchOnlyFlag(bool fHaveWatchonly)
     Q_EMIT notifyWatchonlyChanged(fHaveWatchonly);
 }
 
+namespace {
+bool ResolveAddressOrNickname(const std::string& input, CTxDestination& dest)
+{
+    if (!input.empty() && input[0] == '@') {
+        if (!assets::g_assetdb) return false;
+        const std::string norm = assets::NormalizeNickname(input);
+        if (!assets::IsValidNickname(norm)) return false;
+        assets::NicknameRecord rec;
+        if (!assets::g_assetdb->GetNickname(norm, rec)) return false;
+        return ExtractDestination(rec.owner_script, dest) && IsValidDestination(dest);
+    }
+    dest = DecodeDestination(input);
+    return IsValidDestination(dest);
+}
+} // namespace
+
 bool WalletModel::validateAddress(const QString &address)
 {
-    return IsValidDestinationString(address.toStdString());
+    CTxDestination dest;
+    return ResolveAddressOrNickname(address.toStdString(), dest);
 }
 
 WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransaction &transaction, const CCoinControl& coinControl)
@@ -193,8 +213,14 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
                 receiver = DecodeDestination(rcp.address.toStdString());
                 break;
             }
-            default:
-                receiver = DecodeDestination(rcp.address.toStdString());
+            default: {
+                CTxDestination dest;
+                if (!ResolveAddressOrNickname(rcp.address.toStdString(), dest)) {
+                    return InvalidAddress;
+                }
+                receiver = dest;
+                break;
+            }
             }
             CRecipient recipient = {receiver, rcp.amount, rcp.fSubtractFeeFromAmount};
             vecSend.push_back(recipient);
@@ -278,8 +304,14 @@ WalletModel::SendCoinsReturn WalletModel::sendCoins(WalletModelTransaction &tran
     {
         {
             std::string strAddress = rcp.address.toStdString();
-            CTxDestination dest = DecodeDestination(strAddress);
+            CTxDestination dest;
+            if (!ResolveAddressOrNickname(strAddress, dest)) {
+                dest = DecodeDestination(strAddress);
+            }
             std::string strLabel = rcp.label.toStdString();
+            if (strLabel.empty() && !strAddress.empty() && strAddress[0] == '@') {
+                strLabel = strAddress;
+            }
             {
                 // Check if we have a new address or an updated label
                 std::string name;

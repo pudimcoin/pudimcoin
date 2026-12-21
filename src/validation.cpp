@@ -1802,7 +1802,7 @@ int ApplyTxInUndo(Coin&& undo, CCoinsViewCache& view, const COutPoint& out)
 
 /** Undo the effects of this block (with given index) on the UTXO set represented by coins.
  *  When FAILED is returned, view is left in an indeterminate state. */
-DisconnectResult CChainState::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view)
+DisconnectResult CChainState::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view, bool fJustCheck)
 {
     bool fClean = true;
 
@@ -1862,7 +1862,7 @@ DisconnectResult CChainState::DisconnectBlock(const CBlock& block, const CBlockI
         }
     }
 
-    if (assets::g_assetdb) {
+    if (!fJustCheck && assets::g_assetdb) {
         std::string asset_err;
         if (!assets::g_assetdb->DisconnectBlock(pindex->GetBlockHash(), asset_err)) {
             error("DisconnectBlock(): Failed to disconnect asset block: %s", asset_err);
@@ -2032,7 +2032,7 @@ static int64_t nBlocksTotal = 0;
  *  Validity checks that depend on the UTXO set are also done; ConnectBlock()
  *  can fail if those validity checks fail (among other reasons). */
 bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state, CBlockIndex* pindex,
-                  CCoinsViewCache& view, const CChainParams& chainparams, bool fJustCheck)
+                  CCoinsViewCache& view, const CChainParams& chainparams, bool fJustCheck, bool fUpdateAssets)
 {
     AssertLockHeld(cs_main);
     assert(pindex);
@@ -2317,7 +2317,7 @@ bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state,
         return false;
     }
 
-    if (assets::g_assetdb) {
+    if (fUpdateAssets && assets::g_assetdb) {
         std::string asset_err;
         if (!assets::g_assetdb->ConnectBlock(block, pindex->GetBlockHash(), pindex->nHeight, fJustCheck, asset_err)) {
             LogPrintf("ERROR: ConnectBlock(): %s\n", asset_err);
@@ -3119,7 +3119,7 @@ bool ActivateArbitraryChain(BlockValidationState& state, CCoinsViewCache& view, 
             return error("ActivateArbitraryChain(): Failed to read block %s", pindexTip->GetBlockHash().ToString());
         }
 
-        if (::ChainstateActive().DisconnectBlock(block, pindexTip, view) != DISCONNECT_OK) {
+        if (::ChainstateActive().DisconnectBlock(block, pindexTip, view, true) != DISCONNECT_OK) {
             return error("ActivateArbitraryChain(): DisconnectBlock %s failed", pindexTip->GetBlockHash().ToString());
         }
 
@@ -4524,7 +4524,7 @@ bool CVerifyDB::VerifyDB(const CChainParams& chainparams, CCoinsView *coinsview,
         // check level 3: check for inconsistencies during memory-only disconnect of tip blocks
         if (nCheckLevel >= 3 && (coins.DynamicMemoryUsage() + ::ChainstateActive().CoinsTip().DynamicMemoryUsage()) <= ::ChainstateActive().m_coinstip_cache_size_bytes) {
             assert(coins.GetBestBlock() == pindex->GetBlockHash());
-            DisconnectResult res = ::ChainstateActive().DisconnectBlock(block, pindex, coins);
+            DisconnectResult res = ::ChainstateActive().DisconnectBlock(block, pindex, coins, true);
             if (res == DISCONNECT_FAILED) {
                 return error("VerifyDB(): *** irrecoverable inconsistency in block data at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
             }
@@ -4557,7 +4557,7 @@ bool CVerifyDB::VerifyDB(const CChainParams& chainparams, CCoinsView *coinsview,
             CBlock block;
             if (!ReadBlockFromDisk(block, pindex, chainparams.GetConsensus()))
                 return error("VerifyDB(): *** ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
-            if (!::ChainstateActive().ConnectBlock(block, state, pindex, coins, chainparams))
+            if (!::ChainstateActive().ConnectBlock(block, state, pindex, coins, chainparams, false, false))
                 return error("VerifyDB(): *** found unconnectable block at %d, hash=%s (%s)", pindex->nHeight, pindex->GetBlockHash().ToString(), state.ToString());
             if (ShutdownRequested()) return true;
         }

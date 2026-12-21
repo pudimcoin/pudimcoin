@@ -4,6 +4,8 @@
 
 #include <qt/bitcoinaddressvalidator.h>
 
+#include <assets/assetdb.h>
+#include <assets/protocol.h>
 #include <key_io.h>
 
 /* Base58 characters are:
@@ -59,6 +61,23 @@ QValidator::State BitcoinAddressEntryValidator::validate(QString &input, int &po
     }
 
     // Validation
+    if (input.startsWith('@')) {
+        if (input.size() > static_cast<int>(assets::NICKNAME_MAX_LEN + 1)) {
+            return QValidator::Invalid;
+        }
+        for (int idx = 1; idx < input.size(); ++idx) {
+            int ch = input.at(idx).unicode();
+            bool ok = (ch >= '0' && ch <= '9') ||
+                      (ch >= 'a' && ch <= 'z') ||
+                      (ch >= 'A' && ch <= 'Z') ||
+                      ch == '_' || ch == '-' || ch == '.';
+            if (!ok) {
+                return QValidator::Invalid;
+            }
+        }
+        return QValidator::Acceptable;
+    }
+
     QValidator::State state = QValidator::Acceptable;
     for (int idx = 0; idx < input.size(); ++idx)
     {
@@ -89,8 +108,15 @@ QValidator::State BitcoinAddressCheckValidator::validate(QString &input, int &po
 {
     Q_UNUSED(pos);
     // Validate the passed Bitcoin address
-    if (IsValidDestinationString(input.toStdString())) {
+    const std::string str = input.toStdString();
+    if (IsValidDestinationString(str)) {
         return QValidator::Acceptable;
+    }
+    if (!str.empty() && str[0] == '@' && assets::g_assetdb) {
+        const std::string norm = assets::NormalizeNickname(str);
+        if (assets::IsValidNickname(norm) && assets::g_assetdb->NicknameExists(norm)) {
+            return QValidator::Acceptable;
+        }
     }
 
     return QValidator::Invalid;

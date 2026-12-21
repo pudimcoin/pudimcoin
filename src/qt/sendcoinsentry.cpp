@@ -16,6 +16,11 @@
 #include <qt/platformstyle.h>
 #include <qt/walletmodel.h>
 
+#include <assets/assetdb.h>
+#include <assets/protocol.h>
+#include <key_io.h>
+#include <script/standard.h>
+
 #include <QApplication>
 #include <QClipboard>
 
@@ -302,6 +307,25 @@ bool SendCoinsEntry::updateLabel(const QString &address)
 {
     if(!model)
         return false;
+
+    if (address.startsWith('@') && assets::g_assetdb) {
+        const std::string norm = assets::NormalizeNickname(address.toStdString());
+        assets::NicknameRecord rec;
+        if (assets::IsValidNickname(norm) && assets::g_assetdb->GetNickname(norm, rec)) {
+            CTxDestination dest;
+            if (ExtractDestination(rec.owner_script, dest)) {
+                const QString resolved = QString::fromStdString(EncodeDestination(dest));
+                ui->payTo->setToolTip(tr("Nickname %1 -> %2").arg(address, resolved));
+                QString associatedLabel = model->getAddressTableModel()->labelForAddress(resolved);
+                if (!associatedLabel.isEmpty()) {
+                    ui->addAsLabel->setText(associatedLabel);
+                } else {
+                    ui->addAsLabel->setText(address);
+                }
+                return true;
+            }
+        }
+    }
 
     // Fill in label from address book, if address has an associated label
     QString associatedLabel = model->getAddressTableModel()->labelForAddress(address);
