@@ -9,6 +9,14 @@ src/litecoin-gui
 src/litecoin-node
 src/litecoin-tx
 src/litecoin-wallet
+src/pudimcoind
+src/pudimcoin-cli
+src/pudimcoin-gui
+src/pudimcoin-node
+src/pudimcoin-tx
+src/pudimcoin-wallet
+src/qt/pudimcoin-qt
+build-output/
 src/test/fuzz/*
 !src/test/fuzz/*.*
 src/test/test_litecoin
