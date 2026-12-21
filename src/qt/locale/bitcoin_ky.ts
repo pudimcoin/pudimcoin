@@ -103,8 +103,8 @@
 <context>
     <name>Intro</name>
     <message>
-        <source>Bitcoin</source>
-        <translation>Bitcoin</translation>
+        <source>Pudimcoin</source>
+        <translation>Pudimcoin</translation>
     </message>
     <message>
         <source>Error</source>

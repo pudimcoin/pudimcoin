@@ -156,7 +156,7 @@ public:
         chainTxData = ChainTxData{
             /* nTime    */ 1621362600,
             /* nTxCount */ 0,
-            /* dTxRate  */ 0.06
+            /* dTxRate  */ 0.0
         };
     }
 };
@@ -246,7 +246,7 @@ public:
         chainTxData = ChainTxData{
             /* nTime    */ 1621362600,
             /* nTxCount */ 0,
-            /* dTxRate  */ 0.06
+            /* dTxRate  */ 0.0
         };
     }
 };

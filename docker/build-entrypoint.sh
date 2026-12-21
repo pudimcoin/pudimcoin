@@ -31,22 +31,70 @@ sync_source() {
         --exclude 'depends/arm-linux-gnueabihf/' \
         --exclude 'autom4te.cache/' \
         --exclude 'release/' \
+        --exclude '.deps/' \
+        --exclude '.libs/' \
+        --exclude '/aclocal.m4' \
+        --exclude '/build-aux/config.guess' \
+        --exclude '/build-aux/config.sub' \
+        --exclude '/build-aux/depcomp' \
+        --exclude '/build-aux/install-sh' \
+        --exclude '/build-aux/ltmain.sh' \
+        --exclude '/build-aux/missing' \
+        --exclude '/build-aux/compile' \
+        --exclude '/build-aux/test-driver' \
+        --exclude '/build-aux/m4/libtool.m4' \
+        --exclude '/build-aux/m4/lt*.m4' \
+        --exclude 'src/config/bitcoin-config.h.in' \
+        --exclude 'src/config/stamp-h1' \
+        --exclude 'src/qt/moc_*.cpp' \
+        --exclude 'src/qt/*.moc' \
+        --exclude 'src/qt/qrc_*.cpp' \
+        --exclude 'src/qt/forms/ui_*.h' \
+        --exclude 'src/qt/locale/*.qm' \
+        --exclude 'src/qt/bitcoin_locale.qrc' \
+        --exclude 'src/univalue/gen' \
+        --exclude 'src/leveldb/' \
         --exclude '*.o' \
         --exclude '*.a' \
         --exclude '*.la' \
         --exclude '*.lo' \
         --exclude '*.Po' \
         --exclude '*.Plo' \
+        --exclude '*.dirstamp' \
+        --exclude '*.qm' \
         --exclude '/Makefile' \
         --exclude '/Makefile.in' \
         --exclude '/src/Makefile' \
         --exclude '/src/Makefile.in' \
+        --exclude '/doc/man/Makefile' \
+        --exclude '/doc/man/Makefile.in' \
         --exclude '/configure' \
         --exclude '/config.status' \
         --exclude '/config.log' \
         --exclude '/libtool' \
         --exclude 'src/config/bitcoin-config.h' \
         --exclude 'src/obj/' \
+        --exclude 'src/secp256k1-zkp/Makefile' \
+        --exclude 'src/secp256k1-zkp/Makefile.in' \
+        --exclude 'src/secp256k1-zkp/configure' \
+        --exclude 'src/secp256k1-zkp/config.status' \
+        --exclude 'src/secp256k1-zkp/config.log' \
+        --exclude 'src/secp256k1-zkp/libtool' \
+        --exclude 'src/secp256k1-zkp/aclocal.m4' \
+        --exclude 'src/secp256k1-zkp/autom4te.cache/' \
+        --exclude 'src/secp256k1-zkp/build-aux/' \
+        --exclude 'src/univalue/Makefile' \
+        --exclude 'src/univalue/Makefile.in' \
+        --exclude 'src/univalue/configure' \
+        --exclude 'src/univalue/config.status' \
+        --exclude 'src/univalue/config.log' \
+        --exclude 'src/univalue/libtool' \
+        --exclude 'src/univalue/aclocal.m4' \
+        --exclude 'src/univalue/autom4te.cache/' \
+        --exclude 'src/univalue/build-aux/' \
+        --exclude 'share/setup.nsi' \
+        --exclude 'share/qt/Info.plist' \
+        --exclude 'pudimcoin-*-setup.exe' \
         --exclude 'src/pudimcoind' \
         --exclude 'src/pudimcoind.exe' \
         --exclude 'src/pudimcoin-cli' \
@@ -87,7 +135,7 @@ build_target() {
     echo "==> [${name}] Compilando dependencias (${host})..."
     make -C depends "${depends_args[@]}"
 
-    if [ ! -f ./configure ]; then
+    if [ ! -f ./configure ] || [ ! -f ./build-aux/install-sh ] || [ ! -f ./doc/man/Makefile.in ]; then
         echo "==> [${name}] Executando autogen.sh..."
         ./autogen.sh
     fi
@@ -97,8 +145,10 @@ build_target() {
         configure_args+=("--without-gui")
     fi
 
-    echo "==> [${name}] Executando configure..."
-    CONFIG_SITE="${work_dir}/depends/${host}/share/config.site" ./configure "${configure_args[@]}"
+    if [ ! -f ./config.status ] || [ ./configure.ac -nt ./config.status ] || [ ! -f ./share/setup.nsi ] || [ ./share/setup.nsi.in -nt ./share/setup.nsi ]; then
+        echo "==> [${name}] Executando configure..."
+        CONFIG_SITE="${work_dir}/depends/${host}/share/config.site" ./configure "${configure_args[@]}"
+    fi
 
     echo "==> [${name}] Compilando Pudimcoin (-j${JOBS})..."
     make -j"${JOBS}"
