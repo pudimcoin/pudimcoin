@@ -17,9 +17,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     patch \
     cmake \
     bison \
-    g++-multilib \
     binutils-gold \
     g++-mingw-w64-x86-64 \
+    g++-aarch64-linux-gnu \
+    binutils-aarch64-linux-gnu \
+    g++-arm-linux-gnueabihf \
+    binutils-arm-linux-gnueabihf \
     nsis \
     zip \
     unzip \

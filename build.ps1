@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("windows", "linux", "all", "")]
+    [ValidateSet("windows", "linux", "linux-arm64", "linux-armhf", "all", "all-arch", "")]
     [string]$Target = "",
     [int]$Jobs = 0,
     [switch]$NoQt,
@@ -31,14 +31,20 @@ if (-not (Test-Path $SourceDir)) {
 
 if ([string]::IsNullOrWhiteSpace($Target)) {
     Write-Host "Escolha o alvo de compilacao:" -ForegroundColor Cyan
-    Write-Host "  1 - Windows (64-bit)"
-    Write-Host "  2 - Linux (64-bit)"
-    Write-Host "  3 - Windows + Linux"
-    $choice = Read-Host "Opcao [1/2/3]"
+    Write-Host "  1 - Windows (x64)"
+    Write-Host "  2 - Linux (x64)"
+    Write-Host "  3 - Linux ARM64 (aarch64)"
+    Write-Host "  4 - Linux ARM32 (armhf)"
+    Write-Host "  5 - Windows + Linux (x64)"
+    Write-Host "  6 - Todos (Windows + Linux x64 + ARM64 + ARM32)"
+    $choice = Read-Host "Opcao [1-6]"
     switch ($choice) {
         "1" { $Target = "windows" }
         "2" { $Target = "linux" }
-        "3" { $Target = "all" }
+        "3" { $Target = "linux-arm64" }
+        "4" { $Target = "linux-armhf" }
+        "5" { $Target = "all" }
+        "6" { $Target = "all-arch" }
         default { Write-Error "Opcao invalida." }
     }
 }
