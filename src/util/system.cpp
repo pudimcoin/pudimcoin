@@ -1282,13 +1282,20 @@ int GetNumCores()
 std::string CopyrightHolders(const std::string& strPrefix)
 {
     const auto copyright_devs = strprintf(_(COPYRIGHT_HOLDERS).translated, COPYRIGHT_HOLDERS_SUBSTITUTION);
-    std::string strCopyrightHolders = strPrefix + copyright_devs;
+    std::string pudim_prefix = strPrefix;
+    const size_t pos2011 = pudim_prefix.find("2011-");
+    if (copyright_devs.find("Pudimcoin Core") != std::string::npos && pos2011 != std::string::npos) {
+        pudim_prefix.erase(pos2011, sizeof("2011-") - 1);
+    }
+    std::string strCopyrightHolders = pudim_prefix + copyright_devs;
 
-    // Make sure Bitcoin Core copyright is not removed by accident
+    if (copyright_devs.find("Litecoin Core") == std::string::npos) {
+        strCopyrightHolders += "\n" + strPrefix + "The Litecoin Core developers";
+    }
     if (copyright_devs.find("Bitcoin Core") == std::string::npos) {
         if (strPrefix.find("2011") != std::string::npos) {
             std::string strYear = strPrefix;
-            strYear.replace(strYear.find("2011"), sizeof("2011")-1, "2009");
+            strYear.replace(strYear.find("2011"), sizeof("2011") - 1, "2009");
             strCopyrightHolders += "\n" + strYear + "The Bitcoin Core developers";
         }
     }

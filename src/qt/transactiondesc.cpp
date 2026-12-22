@@ -12,6 +12,8 @@
 #include <qt/guiutil.h>
 #include <qt/paymentserver.h>
 
+#include <assets/assetdb.h>
+#include <assets/protocol.h>
 #include <consensus/consensus.h>
 #include <interfaces/node.h>
 #include <interfaces/wallet.h>
@@ -77,6 +79,211 @@ bool GetPaymentRequestMerchant(const std::string& pr, QString& merchant)
     return false;
 }
 
+namespace {
+
+QString FormatScriptActor(const CScript& script)
+{
+    CTxDestination dest;
+    std::string addr;
+    if (ExtractDestination(script, dest)) {
+        addr = EncodeDestination(dest);
+    }
+    std::string handle;
+    if (assets::g_assetdb && assets::g_assetdb->OwnerHasHandle(script, handle) && !handle.empty()) {
+        if (!addr.empty()) {
+            return GUIUtil::HtmlEscape("@" + handle) + " (" + GUIUtil::HtmlEscape(addr) + ")";
+        }
+        return GUIUtil::HtmlEscape("@" + handle);
+    }
+    return addr.empty() ? QString() : GUIUtil::HtmlEscape(addr);
+}
+
+QString LookupNftDisplayName(const uint256& nft_id)
+{
+    if (assets::g_assetdb) {
+        assets::NftRecord rec;
+        if (assets::g_assetdb->GetNft(nft_id, rec) && !rec.name.empty()) {
+            return GUIUtil::HtmlEscape(rec.name);
+        }
+    }
+    return GUIUtil::HtmlEscape(nft_id.GetHex().substr(0, 16) + "...");
+}
+
+QString BuildAssetActionHTML(interfaces::Wallet& wallet, const interfaces::WalletTx& wtx, int unit)
+{
+    if (!wtx.tx || wtx.tx->IsNull()) return QString();
+
+    int op_index = -1;
+    assets::AssetPayload payload;
+    std::string parse_err;
+    if (assets::FindAssetOpReturn(*wtx.tx, op_index, payload, parse_err) != assets::ParseStatus::OK) {
+        return QString();
+    }
+
+    auto trQ = [](const char* s) { return TransactionDesc::tr(s); };
+    QString html;
+    html += "<br><b>" + trQ("Detalhes da operação") + ":</b><br>";
+
+    switch (payload.opcode) {
+        case assets::AssetOpCode::HANDLE_REGISTER: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Handle criado") + ": <b>@" + GUIUtil::HtmlEscape(payload.handle) + "</b><br>";
+            if (wtx.tx->vout.size() >= 2) {
+                html += "<b>" + trQ("Endereço vinculado") + ":</b> " + FormatScriptActor(wtx.tx->vout[1].scriptPubKey) + "<br>";
+            }
+            html += "<b>" + trQ("Taxa de registro (queimada)") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, assets::HANDLE_BURN_FEE) + "<br>";
+            break;
+        }
+        case assets::AssetOpCode::HANDLE_TRANSFER: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Proposta de transferência enviada para o handle") + " <b>@" + GUIUtil::HtmlEscape(payload.handle) + "</b><br>";
+            if (wtx.tx->vout.size() >= 2) {
+                html += "<b>" + trQ("Remetente") + ":</b> " + FormatScriptActor(wtx.tx->vout[1].scriptPubKey) + "<br>";
+            }
+            if (wtx.tx->vout.size() >= 3) {
+                html += "<b>" + trQ("Destinatário da proposta") + ":</b> " + FormatScriptActor(wtx.tx->vout[2].scriptPubKey) + "<br>";
+            }
+            break;
+        }
+        case assets::AssetOpCode::HANDLE_ACCEPT: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Transferência de handle aceita") + ": <b>@" + GUIUtil::HtmlEscape(payload.handle) + "</b><br>";
+            if (wtx.tx->vout.size() >= 2) {
+                html += "<b>" + trQ("Novo dono") + ":</b> " + FormatScriptActor(wtx.tx->vout[1].scriptPubKey) + "<br>";
+            }
+            break;
+        }
+        case assets::AssetOpCode::HANDLE_REJECT: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Proposta de transferência recusada") + ": <b>@" + GUIUtil::HtmlEscape(payload.handle) + "</b><br>";
+            break;
+        }
+        case assets::AssetOpCode::HANDLE_CANCEL: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Transferência de handle cancelada") + ": <b>@" + GUIUtil::HtmlEscape(payload.handle) + "</b><br>";
+            break;
+        }
+        case assets::AssetOpCode::HANDLE_BURN: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Handle queimado permanentemente") + ": <b>@" + GUIUtil::HtmlEscape(payload.handle) + "</b><br>";
+            break;
+        }
+        case assets::AssetOpCode::COLLECTION_CREATE: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Coleção criada") + ": <b>" + GUIUtil::HtmlEscape(payload.name) + "</b><br>";
+            if (!payload.description.empty()) {
+                html += "<b>" + trQ("Descrição") + ":</b> " + GUIUtil::HtmlEscape(payload.description) + "<br>";
+            }
+            html += "<b>" + trQ("Limite de itens") + ":</b> " + (payload.max_supply == 0 ? trQ("Ilimitado") : QString::number(payload.max_supply)) + "<br>";
+            html += "<b>" + trQ("Taxa de criação (queimada)") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, assets::COLLECTION_BURN_FEE) + "<br>";
+            break;
+        }
+        case assets::AssetOpCode::NFT_MINT: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("NFT criado") + ": <b>" + GUIUtil::HtmlEscape(payload.name) + "</b><br>";
+            if (payload.has_collection && assets::g_assetdb) {
+                assets::CollectionRecord col;
+                if (assets::g_assetdb->GetCollection(payload.collection_id, col)) {
+                    html += "<b>" + trQ("Coleção") + ":</b> " + GUIUtil::HtmlEscape(col.name) + "<br>";
+                }
+            }
+            if (!payload.description.empty()) {
+                html += "<b>" + trQ("Descrição") + ":</b> " + GUIUtil::HtmlEscape(payload.description) + "<br>";
+            }
+            if (wtx.tx->vout.size() >= 2) {
+                html += "<b>" + trQ("Destinatário inicial") + ":</b> " + FormatScriptActor(wtx.tx->vout[1].scriptPubKey) + "<br>";
+            }
+            html += "<b>" + trQ("Link do arquivo") + ":</b> " + GUIUtil::HtmlEscape(payload.uri) + "<br>";
+            html += "<b>" + trQ("SHA-256") + ":</b> " + GUIUtil::HtmlEscape(payload.content_hash.GetHex().substr(0, 16) + "...") + "<br>";
+            html += "<b>" + trQ("Taxa de criação (queimada)") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, assets::NFT_MINT_BURN_FEE) + "<br>";
+            break;
+        }
+        case assets::AssetOpCode::NFT_TRANSFER: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("NFT enviado") + ": <b>" + LookupNftDisplayName(payload.nft_id) + "</b><br>";
+            if (wtx.tx->vout.size() >= 2) {
+                html += "<b>" + trQ("Destinatário") + ":</b> " + FormatScriptActor(wtx.tx->vout[1].scriptPubKey) + "<br>";
+            }
+            html += "<b>" + trQ("ID do NFT") + ":</b> " + GUIUtil::HtmlEscape(payload.nft_id.GetHex()) + "<br>";
+            break;
+        }
+        case assets::AssetOpCode::NFT_BURN: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("NFT queimado permanentemente") + ": <b>" + LookupNftDisplayName(payload.nft_id) + "</b><br>";
+            html += "<b>" + trQ("ID do NFT") + ":</b> " + GUIUtil::HtmlEscape(payload.nft_id.GetHex()) + "<br>";
+            break;
+        }
+        case assets::AssetOpCode::NFT_UPDATE_URI: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Link do NFT atualizado") + ": <b>" + LookupNftDisplayName(payload.nft_id) + "</b><br>";
+            html += "<b>" + trQ("Novo link") + ":</b> " + GUIUtil::HtmlEscape(payload.uri) + "<br>";
+            break;
+        }
+        case assets::AssetOpCode::MARKET_LIST: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("NFT anunciado no Marketplace") + ": <b>" + LookupNftDisplayName(payload.nft_id) + "</b><br>";
+            html += "<b>" + trQ("Preço") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, payload.price) + "<br>";
+            if (payload.allowed_buyers.empty()) {
+                html += "<b>" + trQ("Acesso") + ":</b> " + trQ("Público (qualquer usuário pode comprar)") + "<br>";
+            } else {
+                QStringList buyers;
+                for (const CScript& s : payload.allowed_buyers) {
+                    buyers << FormatScriptActor(s);
+                }
+                html += "<b>" + trQ("Venda privada para") + ":</b> " + buyers.join(", ") + "<br>";
+            }
+            break;
+        }
+        case assets::AssetOpCode::MARKET_CANCEL: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Anúncio cancelado no Marketplace") + ": <b>" + LookupNftDisplayName(payload.nft_id) + "</b><br>";
+            break;
+        }
+        case assets::AssetOpCode::MARKET_BUY: {
+            const bool is_buyer = (wtx.txout_is_mine.size() >= 2 && (wtx.txout_is_mine[1] & ISMINE_SPENDABLE));
+            const bool is_seller = (wtx.txout_is_mine.size() >= 3 && (wtx.txout_is_mine[2] & ISMINE_SPENDABLE));
+            QString action = trQ("Compra/Venda de NFT no Marketplace");
+            if (is_buyer && !is_seller) action = trQ("NFT comprado no Marketplace");
+            else if (is_seller && !is_buyer) action = trQ("NFT vendido no Marketplace");
+
+            html += "<b>" + trQ("Ação") + ":</b> " + action + ": <b>" + LookupNftDisplayName(payload.nft_id) + "</b><br>";
+            if (wtx.tx->vout.size() >= 3) {
+                html += "<b>" + trQ("Valor negociado") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, wtx.tx->vout[2].nValue) + "<br>";
+                html += "<b>" + trQ("Comprador") + ":</b> " + FormatScriptActor(wtx.tx->vout[1].scriptPubKey) + "<br>";
+                html += "<b>" + trQ("Vendedor") + ":</b> " + FormatScriptActor(wtx.tx->vout[2].scriptPubKey) + "<br>";
+            }
+            break;
+        }
+        case assets::AssetOpCode::ASSET_TRADE: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Troca atômica de NFTs") + "<br>";
+            QStringList received, given;
+            for (size_t i = 0; i < payload.trade_nft_ids.size(); ++i) {
+                const QString name = LookupNftDisplayName(payload.trade_nft_ids[i]);
+                const size_t vout_idx = 1 + i;
+                if (vout_idx < wtx.txout_is_mine.size() && (wtx.txout_is_mine[vout_idx] & ISMINE_SPENDABLE)) {
+                    received << name;
+                } else {
+                    given << name;
+                }
+            }
+            html += "<b>" + trQ("Você recebeu") + ":</b> " + (received.isEmpty() ? trQ("(nenhum NFT)") : received.join(", ")) + "<br>";
+            html += "<b>" + trQ("Você entregou") + ":</b> " + (given.isEmpty() ? trQ("(nenhum NFT)") : given.join(", ")) + "<br>";
+            const CAmount net = wtx.credit - wtx.debit;
+            if (net > 0) {
+                html += "<b>" + trQ("PUDIM recebido na troca") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, net) + "<br>";
+            } else if (net < 0) {
+                html += "<b>" + trQ("PUDIM pago na troca (inclui taxa)") + ":</b> " + BitcoinUnits::formatHtmlWithUnit(unit, -net) + "<br>";
+            }
+            break;
+        }
+        case assets::AssetOpCode::PROFILE_SET_BIO: {
+            html += "<b>" + trQ("Ação") + ":</b> " + trQ("Bio de perfil atualizada") + "<br>";
+            if (wtx.tx->vout.size() >= 2) {
+                html += "<b>" + trQ("Endereço") + ":</b> " + FormatScriptActor(wtx.tx->vout[1].scriptPubKey) + "<br>";
+            }
+            if (payload.description.empty()) {
+                html += "<b>" + trQ("Nova bio") + ":</b> " + trQ("(bio removida)") + "<br>";
+            } else {
+                html += "<b>" + trQ("Nova bio") + ":</b> " + GUIUtil::HtmlEscape(payload.description, true) + "<br>";
+            }
+            break;
+        }
+        default:
+            return QString();
+    }
+
+    return html + "<br>";
+}
+
+} // namespace
+
 QString TransactionDesc::toHTML(interfaces::Node& node, interfaces::Wallet& wallet, WalletTxRecord *rec, int unit)
 {
     interfaces::WalletTxStatus status;
@@ -93,6 +300,8 @@ QString TransactionDesc::toHTML(interfaces::Node& node, interfaces::Wallet& wall
     int64_t nTime = wtx.time;
     strHTML += "<b>" + tr("Status") + ":</b> " + FormatTxStatus(wtx, status, inMempool, numBlocks) + "<br>";
     strHTML += "<b>" + tr("Date") + ":</b> " + (nTime ? GUIUtil::dateTimeStr(nTime) : "") + "<br>";
+
+    strHTML += BuildAssetActionHTML(wallet, wtx, unit);
 
     strHTML += toHTML_Addresses(wallet, wtx, rec);
     strHTML += toHTML_Amounts(wallet, wtx, status, unit);

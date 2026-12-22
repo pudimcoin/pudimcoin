@@ -51,9 +51,11 @@ sync_source() {
         --exclude 'src/qt/qrc_*.cpp' \
         --exclude 'src/qt/forms/ui_*.h' \
         --exclude 'src/qt/locale/*.qm' \
-        --exclude 'src/qt/bitcoin_locale.qrc' \
         --exclude 'src/univalue/gen' \
-        --exclude 'src/leveldb/' \
+        --exclude 'src/leveldb/*.a' \
+        --exclude 'src/leveldb/out-static/' \
+        --exclude 'src/leveldb/out-shared/' \
+        --exclude 'src/leveldb/build_config.mk' \
         --exclude '*.o' \
         --exclude '*.a' \
         --exclude '*.la' \
@@ -82,7 +84,18 @@ sync_source() {
         --exclude 'src/secp256k1-zkp/libtool' \
         --exclude 'src/secp256k1-zkp/aclocal.m4' \
         --exclude 'src/secp256k1-zkp/autom4te.cache/' \
-        --exclude 'src/secp256k1-zkp/build-aux/' \
+        --exclude 'src/secp256k1-zkp/build-aux/config.guess' \
+        --exclude 'src/secp256k1-zkp/build-aux/config.sub' \
+        --exclude 'src/secp256k1-zkp/build-aux/depcomp' \
+        --exclude 'src/secp256k1-zkp/build-aux/install-sh' \
+        --exclude 'src/secp256k1-zkp/build-aux/ltmain.sh' \
+        --exclude 'src/secp256k1-zkp/build-aux/missing' \
+        --exclude 'src/secp256k1-zkp/build-aux/compile' \
+        --exclude 'src/secp256k1-zkp/build-aux/test-driver' \
+        --exclude 'src/secp256k1-zkp/build-aux/m4/libtool.m4' \
+        --exclude 'src/secp256k1-zkp/build-aux/m4/lt*.m4' \
+        --exclude 'src/secp256k1-zkp/src/libsecp256k1-config.h' \
+        --exclude 'src/secp256k1-zkp/src/libsecp256k1-config.h.in' \
         --exclude 'src/univalue/Makefile' \
         --exclude 'src/univalue/Makefile.in' \
         --exclude 'src/univalue/configure' \
@@ -91,7 +104,18 @@ sync_source() {
         --exclude 'src/univalue/libtool' \
         --exclude 'src/univalue/aclocal.m4' \
         --exclude 'src/univalue/autom4te.cache/' \
-        --exclude 'src/univalue/build-aux/' \
+        --exclude 'src/univalue/build-aux/config.guess' \
+        --exclude 'src/univalue/build-aux/config.sub' \
+        --exclude 'src/univalue/build-aux/depcomp' \
+        --exclude 'src/univalue/build-aux/install-sh' \
+        --exclude 'src/univalue/build-aux/ltmain.sh' \
+        --exclude 'src/univalue/build-aux/missing' \
+        --exclude 'src/univalue/build-aux/compile' \
+        --exclude 'src/univalue/build-aux/test-driver' \
+        --exclude 'src/univalue/build-aux/m4/libtool.m4' \
+        --exclude 'src/univalue/build-aux/m4/lt*.m4' \
+        --exclude 'src/univalue/univalue-config.h' \
+        --exclude 'src/univalue/univalue-config.h.in' \
         --exclude 'share/setup.nsi' \
         --exclude 'share/qt/Info.plist' \
         --exclude 'pudimcoin-*-setup.exe' \
@@ -135,9 +159,11 @@ build_target() {
     echo "==> [${name}] Compilando dependencias (${host})..."
     make -C depends "${depends_args[@]}"
 
-    if [ ! -f ./configure ] || [ ! -f ./build-aux/install-sh ] || [ ! -f ./doc/man/Makefile.in ] || [ ./build-aux/m4/bitcoin_qt.m4 -nt ./configure ]; then
+    local ran_autogen=0
+    if [ ! -f ./configure ] || [ ! -f ./build-aux/install-sh ] || [ ! -f ./doc/man/Makefile.in ] || [ ! -f ./src/univalue/univalue-config.h.in ] || [ ! -f ./src/secp256k1-zkp/src/libsecp256k1-config.h.in ] || [ ./configure.ac -nt ./configure ] || [ ./build-aux/m4/bitcoin_qt.m4 -nt ./configure ]; then
         echo "==> [${name}] Executando autogen.sh..."
         ./autogen.sh
+        ran_autogen=1
     fi
 
     local configure_args=("--prefix=/")
@@ -145,7 +171,7 @@ build_target() {
         configure_args+=("--without-gui")
     fi
 
-    if [ ! -f ./config.status ] || [ ./configure.ac -nt ./config.status ] || [ ./configure -nt ./config.status ] || [ ! -f ./share/setup.nsi ] || [ ./share/setup.nsi.in -nt ./share/setup.nsi ]; then
+    if [ "${ran_autogen}" = "1" ] || [ ! -f ./config.status ] || [ ./configure.ac -nt ./config.status ] || [ ./configure -nt ./config.status ] || [ ! -f ./share/setup.nsi ] || [ ./share/setup.nsi.in -nt ./share/setup.nsi ]; then
         echo "==> [${name}] Executando configure..."
         CONFIG_SITE="${work_dir}/depends/${host}/share/config.site" ./configure "${configure_args[@]}"
     fi
