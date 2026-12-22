@@ -1434,7 +1434,7 @@ bool CAssetDB::DisconnectBlock(const uint256& blockHash, std::string& strError)
                             db.Read(std::make_pair(DB_HEIGHT_HASH, best_height), tip_hash) &&
                             tip_hash == blockHash;
 
-    if (!has_undo && !update_tip) {
+    if (!update_tip) {
         return true;
     }
 
@@ -1510,12 +1510,7 @@ bool CAssetDB::ReconcileWithChain(int chainHeight,
     LOCK(cs_assets);
     int32_t best_height = -1;
     if (!db.Read(DB_BEST_HEIGHT, best_height)) {
-        CDBBatch batch(db);
-        for (int h = 0; h <= chainHeight; ++h) {
-            batch.Write(std::make_pair(DB_HEIGHT_HASH, static_cast<int32_t>(h)), getBlockHash(h));
-        }
-        batch.Write(DB_BEST_HEIGHT, static_cast<int32_t>(chainHeight));
-        return db.WriteBatch(batch, true);
+        best_height = -1;
     }
 
     while (best_height > chainHeight ||

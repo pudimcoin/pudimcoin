@@ -290,10 +290,13 @@ void Shutdown(NodeContext& node)
             }
         }
         pblocktree.reset();
-        assets::g_assetdb.reset();
     }
     for (const auto& client : node.chain_clients) {
         client->stop();
+    }
+    {
+        LOCK(cs_main);
+        assets::g_assetdb.reset();
     }
 
 #if ENABLE_ZMQ
@@ -1618,7 +1621,7 @@ bool AppInitMain(const util::Ref& context, NodeContext& node, interfaces::BlockA
                 pblocktree.reset();
                 pblocktree.reset(new CBlockTreeDB(nBlockTreeDBCache, false, fReset));
                 assets::g_assetdb.reset();
-                assets::g_assetdb.reset(new assets::CAssetDB(1 << 20, false, fReset));
+                assets::g_assetdb.reset(new assets::CAssetDB(1 << 20, false, fReset || fReindexChainState));
 
                 if (fReset) {
                     pblocktree->WriteReindexing(true);

@@ -7,6 +7,7 @@
 #include <qt/rpcconsole.h>
 #include <qt/walletmodel.h>
 
+#include <interfaces/node.h>
 #include <univalue.h>
 
 #include <QDialog>
@@ -26,6 +27,7 @@
 #include <QShowEvent>
 #include <QSplitter>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -210,6 +212,10 @@ bool ProfilesPage::executeWalletRpc(const std::string& command, QString& outJson
         }
         outJson = QString::fromStdString(result);
         return true;
+    } catch (const UniValue& objError) {
+        const UniValue& msg = find_value(objError, "message");
+        outError = QString::fromStdString(msg.isStr() ? msg.get_str() : objError.write());
+        return false;
     } catch (const std::exception& e) {
         outError = QString::fromUtf8(e.what());
         return false;
@@ -572,10 +578,20 @@ void ProfilesPage::onEditBioClicked()
     WalletModel::UnlockContext ctx(walletModel->requestUnlock());
     if (!ctx.isValid()) return;
 
-    QString outJson, outErr;
-    const std::string cmd = "setprofilebio " + QuoteRpcArg(newBio) + " " + QuoteRpcArg(m_currentAddress);
-    if (!executeWalletRpc(cmd, outJson, outErr)) {
-        QMessageBox::critical(this, tr("Erro ao atualizar bio"), outErr);
+    try {
+        UniValue params(UniValue::VARR);
+        params.push_back(newBio.toStdString());
+        params.push_back(m_currentAddress.toStdString());
+        const QString wname = walletModel->getWalletName();
+        const std::string uri = wname.isEmpty() ? "" : ("/wallet/" + QUrl::toPercentEncoding(wname).toStdString());
+        walletModel->node().executeRpc("setprofilebio", params, uri);
+    } catch (const UniValue& objError) {
+        const UniValue& msg = find_value(objError, "message");
+        QMessageBox::critical(this, tr("Erro ao atualizar bio"),
+            QString::fromStdString(msg.isStr() ? msg.get_str() : objError.write()));
+        return;
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, tr("Erro ao atualizar bio"), QString::fromUtf8(e.what()));
         return;
     }
 

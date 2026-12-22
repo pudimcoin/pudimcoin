@@ -9,6 +9,7 @@
 #include <qt/transactiontablemodel.h>
 #include <qt/walletmodel.h>
 
+#include <interfaces/node.h>
 #include <univalue.h>
 
 #include <QApplication>
@@ -1254,7 +1255,9 @@ void NftsPage::onSellNftClicked()
     buyersEdit->setEnabled(false);
     connect(privateCheck, &QCheckBox::toggled, buyersEdit, &QLineEdit::setEnabled);
 
-    form->addRow(tr("NFT:"), new QLabel(n.name, &dlg));
+    QLabel* nftNameLbl = new QLabel(n.name, &dlg);
+    nftNameLbl->setTextFormat(Qt::PlainText);
+    form->addRow(tr("NFT:"), nftNameLbl);
     form->addRow(tr("Preço:"), priceSpin);
     form->addRow(QString(), privateCheck);
     form->addRow(tr("Compradores:"), buyersEdit);
@@ -1284,12 +1287,21 @@ void NftsPage::onSellNftClicked()
     WalletModel::UnlockContext ctx(walletModel->requestUnlock());
     if (!ctx.isValid()) return;
 
-    const std::string cmd = "listnftforsale " + QuoteRpcArg(n.nft_id) + " " +
-                            QString::number(priceSpin->value(), 'f', 8).toStdString() + " '" +
-                            buyersArr.write() + "'";
-    QString outJson, outErr;
-    if (!executeWalletRpc(cmd, outJson, outErr)) {
-        QMessageBox::critical(this, tr("Erro ao anunciar NFT"), outErr);
+    try {
+        UniValue params(UniValue::VARR);
+        params.push_back(n.nft_id.toStdString());
+        params.push_back(priceSpin->value());
+        params.push_back(buyersArr);
+        const QString wname = walletModel->getWalletName();
+        const std::string uri = wname.isEmpty() ? "" : ("/wallet/" + QUrl::toPercentEncoding(wname).toStdString());
+        walletModel->node().executeRpc("listnftforsale", params, uri);
+    } catch (const UniValue& objError) {
+        const UniValue& msg = find_value(objError, "message");
+        QMessageBox::critical(this, tr("Erro ao anunciar NFT"),
+            QString::fromStdString(msg.isStr() ? msg.get_str() : objError.write()));
+        return;
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, tr("Erro ao anunciar NFT"), QString::fromUtf8(e.what()));
         return;
     }
     QMessageBox::information(this, tr("NFT anunciado"), tr("O NFT \"%1\" foi colocado à venda no Marketplace!").arg(n.name));
@@ -1320,39 +1332,27 @@ void NftsPage::onLoadCounterpartyNftsClicked()
     const QString cp = tradeCounterpartyEdit->text().trimmed();
     if (cp.isEmpty() || !walletModel) return;
 
-    QString targetAddr = cp;
-    if (cp.startsWith('@')) {
-        QString hJson, hErr;
-        if (!executeWalletRpc("gethandle " + QuoteRpcArg(cp), hJson, hErr)) {
-            QMessageBox::warning(this, tr("Handle não encontrado"), hErr);
-            return;
-        }
-        UniValue hobj;
-        if (hobj.read(hJson.toStdString())) {
-            targetAddr = QString::fromStdString(find_value(hobj, "address").get_str());
-        }
-    }
-
-    QString nftsJson, nftsErr;
+    QString profJson, profErr;
     tradeTheirNftsList->clear();
-    if (!executeWalletRpc("listnfts 500 0", nftsJson, nftsErr)) {
-        QMessageBox::warning(this, tr("Erro"), nftsErr);
+    if (!executeWalletRpc("getprofile " + QuoteRpcArg(cp), profJson, profErr)) {
+        QMessageBox::warning(this, tr("Handle não encontrado"), profErr);
         return;
     }
-    UniValue arr;
-    if (arr.read(nftsJson.toStdString()) && arr.isArray()) {
-        for (size_t i = 0; i < arr.size(); ++i) {
-            const UniValue& obj = arr[i];
-            QString owner = QString::fromStdString(find_value(obj, "owner_address").get_str());
-            if (owner != targetAddr) continue;
-            if (find_value(obj, "listed").get_bool()) continue;
-            QString id = QString::fromStdString(find_value(obj, "nft_id").get_str());
-            QString name = QString::fromStdString(find_value(obj, "name").get_str());
-            QListWidgetItem* li = new QListWidgetItem(name);
-            li->setFlags(li->flags() | Qt::ItemIsUserCheckable);
-            li->setCheckState(Qt::Unchecked);
-            li->setData(Qt::UserRole, id);
-            tradeTheirNftsList->addItem(li);
+    UniValue pobj;
+    if (pobj.read(profJson.toStdString()) && pobj.isObject()) {
+        const UniValue& arr = find_value(pobj, "nfts");
+        if (arr.isArray()) {
+            for (size_t i = 0; i < arr.size(); ++i) {
+                const UniValue& obj = arr[i];
+                if (find_value(obj, "listed").isBool() && find_value(obj, "listed").get_bool()) continue;
+                QString id = QString::fromStdString(find_value(obj, "nft_id").get_str());
+                QString name = QString::fromStdString(find_value(obj, "name").get_str());
+                QListWidgetItem* li = new QListWidgetItem(name);
+                li->setFlags(li->flags() | Qt::ItemIsUserCheckable);
+                li->setCheckState(Qt::Unchecked);
+                li->setData(Qt::UserRole, id);
+                tradeTheirNftsList->addItem(li);
+            }
         }
     }
     if (tradeTheirNftsList->count() == 0) {

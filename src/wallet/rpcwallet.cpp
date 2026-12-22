@@ -6122,6 +6122,7 @@ static RPCHelpMan listnftforsale()
             }
 
             std::vector<CScript> allowed_buyers;
+            std::set<CScript> seen_buyers;
             if (!request.params[2].isNull()) {
                 const UniValue& arr = request.params[2].get_array();
                 if (arr.size() > assets::MARKET_MAX_ALLOWED_BUYERS) {
@@ -6129,7 +6130,9 @@ static RPCHelpMan listnftforsale()
                 }
                 for (size_t i = 0; i < arr.size(); ++i) {
                     const std::string s = arr[i].get_str();
-                    if (s.empty()) continue;
+                    if (s.empty()) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Allowed buyer entry cannot be empty");
+                    }
                     CTxDestination d;
                     if (s[0] == '@') {
                         assets::HandleRecord hrec;
@@ -6142,7 +6145,11 @@ static RPCHelpMan listnftforsale()
                     if (!IsValidDestination(d)) {
                         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid allowed buyer address: " + s);
                     }
-                    allowed_buyers.push_back(GetScriptForDestination(d));
+                    const CScript buyer_script = GetScriptForDestination(d);
+                    if (!seen_buyers.insert(buyer_script).second) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Duplicate allowed buyer: " + s);
+                    }
+                    allowed_buyers.push_back(buyer_script);
                 }
             }
 
@@ -6290,6 +6297,18 @@ static RPCHelpMan buynft()
             assets::ListingRecord listing;
             if (!assets::g_assetdb->GetListing(nft_id, listing)) {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "NFT is not listed for sale");
+            }
+            if (pwallet->IsMine(DestinationAddr(listing.seller_script)) != ISMINE_NO) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "You already own this listing; use cancellisting instead");
+            }
+            for (const auto& entry : pwallet->mapWallet) {
+                const CWalletTx& wtx = entry.second;
+                if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                for (const CTxIn& txin : wtx.tx->vin) {
+                    if (txin.prevout == listing.buy_ticket_outpoint) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "A purchase for this NFT is already pending confirmation");
+                    }
+                }
             }
 
             CTxDestination dest;
@@ -6641,10 +6660,10 @@ static RPCHelpMan inspecttradeoffer()
                         break;
                     }
                 }
-                if (!input_present) all_valid = false;
+                if (!input_present || tx.vout[1 + i].nValue != assets::ASSET_UTXO_VALUE) all_valid = false;
 
-                const bool is_mine_now = (pwallet->IsMine(DestinationAddr(rec.owner_script)) != ISMINE_NO);
-                const bool goes_to_me = (pwallet->IsMine(DestinationAddr(tx.vout[1 + i].scriptPubKey)) != ISMINE_NO);
+                const bool is_mine_now = (pwallet->IsMine(DestinationAddr(rec.owner_script)) == ISMINE_SPENDABLE);
+                const bool goes_to_me = (pwallet->IsMine(DestinationAddr(tx.vout[1 + i].scriptPubKey)) == ISMINE_SPENDABLE);
 
                 UniValue item(UniValue::VOBJ);
                 item.pushKV("nft_id", id.GetHex());
@@ -6656,19 +6675,31 @@ static RPCHelpMan inspecttradeoffer()
                 }
             }
 
-            // Bloqueia qualquer proposta que tente gastar UTXOs de PUDIM (nao-NFT) da carteira de quem inspeciona.
-            for (const CTxIn& txin : tx.vin) {
+            // Bloqueia qualquer proposta que tente gastar UTXOs nao-NFT da carteira (via mapWallet ou PSBT witness/non_witness_utxo).
+            for (size_t i = 0; i < tx.vin.size(); ++i) {
+                const CTxIn& txin = tx.vin[i];
                 if (trade_nft_outpoints.count(txin.prevout) > 0) continue;
                 auto mi = pwallet->mapWallet.find(txin.prevout.hash);
                 if (mi != pwallet->mapWallet.end() && txin.prevout.n < mi->second.tx->vout.size() &&
                     pwallet->IsMine(DestinationAddr(mi->second.tx->vout[txin.prevout.n].scriptPubKey)) != ISMINE_NO) {
                     throw JSONRPCError(RPC_INVALID_PARAMETER, "Security error: trade offer attempts to spend non-NFT PUDIM funds from your wallet");
                 }
+                if (i < psbtx.inputs.size()) {
+                    const PSBTInput& pin = psbtx.inputs[i];
+                    if (!pin.witness_utxo.IsNull() &&
+                        pwallet->IsMine(DestinationAddr(pin.witness_utxo.scriptPubKey)) != ISMINE_NO) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Security error: trade offer attempts to spend non-NFT funds via PSBT witness_utxo");
+                    }
+                    if (pin.non_witness_utxo && txin.prevout.n < pin.non_witness_utxo->vout.size() &&
+                        pwallet->IsMine(DestinationAddr(pin.non_witness_utxo->vout[txin.prevout.n].scriptPubKey)) != ISMINE_NO) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Security error: trade offer attempts to spend non-NFT funds via PSBT non_witness_utxo");
+                    }
+                }
             }
 
             CAmount recv_pudim = 0;
             for (size_t i = 1 + payload.trade_nft_ids.size(); i < tx.vout.size(); ++i) {
-                if (pwallet->IsMine(DestinationAddr(tx.vout[i].scriptPubKey)) != ISMINE_NO) {
+                if (pwallet->IsMine(DestinationAddr(tx.vout[i].scriptPubKey)) == ISMINE_SPENDABLE) {
                     recv_pudim += tx.vout[i].nValue;
                 }
             }
@@ -6720,6 +6751,15 @@ static RPCHelpMan accepttradeoffer()
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "PSBT is not a valid Pudimcoin NFT trade offer");
             }
 
+            if (check_tx.vout.size() < 1 + payload.trade_nft_ids.size()) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Trade PSBT is missing NFT outputs");
+            }
+            for (size_t i = 0; i < payload.trade_nft_ids.size(); ++i) {
+                if (check_tx.vout[1 + i].nValue != assets::ASSET_UTXO_VALUE) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid NFT output value in trade PSBT");
+                }
+            }
+
             std::set<COutPoint> trade_nft_outpoints;
             for (const uint256& id : payload.trade_nft_ids) {
                 assets::NftRecord rec;
@@ -6729,12 +6769,24 @@ static RPCHelpMan accepttradeoffer()
                 }
                 trade_nft_outpoints.insert(rec.outpoint);
             }
-            for (const CTxIn& txin : check_tx.vin) {
+            for (size_t i = 0; i < check_tx.vin.size(); ++i) {
+                const CTxIn& txin = check_tx.vin[i];
                 if (trade_nft_outpoints.count(txin.prevout) > 0) continue;
                 auto mi = pwallet->mapWallet.find(txin.prevout.hash);
                 if (mi != pwallet->mapWallet.end() && txin.prevout.n < mi->second.tx->vout.size() &&
                     pwallet->IsMine(DestinationAddr(mi->second.tx->vout[txin.prevout.n].scriptPubKey)) != ISMINE_NO) {
                     throw JSONRPCError(RPC_INVALID_PARAMETER, "Security error: trade offer attempts to spend non-NFT PUDIM funds from your wallet");
+                }
+                if (i < psbtx.inputs.size()) {
+                    const PSBTInput& pin = psbtx.inputs[i];
+                    if (!pin.witness_utxo.IsNull() &&
+                        pwallet->IsMine(DestinationAddr(pin.witness_utxo.scriptPubKey)) != ISMINE_NO) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Security error: trade offer attempts to spend non-NFT funds via PSBT witness_utxo");
+                    }
+                    if (pin.non_witness_utxo && txin.prevout.n < pin.non_witness_utxo->vout.size() &&
+                        pwallet->IsMine(DestinationAddr(pin.non_witness_utxo->vout[txin.prevout.n].scriptPubKey)) != ISMINE_NO) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Security error: trade offer attempts to spend non-NFT funds via PSBT non_witness_utxo");
+                    }
                 }
             }
 
@@ -6879,7 +6931,21 @@ static RPCHelpMan setprofilebio()
                 mapValue_t fund_map;
                 fund_map["comment"] = "Self-fund address for profile bio";
                 pwallet->CommitTransaction(fund_tx, std::move(fund_map), {});
-                owner_proof_utxo = COutPoint(fund_tx->GetHash(), 0);
+                auto fund_it = pwallet->mapWallet.find(fund_tx->GetHash());
+                if (fund_it == pwallet->mapWallet.end() || !fund_it->second.InMempool()) {
+                    throw JSONRPCError(RPC_WALLET_ERROR, "Self-funding transaction was not accepted into mempool");
+                }
+                bool found_vout = false;
+                for (size_t vi = 0; vi < fund_tx->vout.size(); ++vi) {
+                    if (fund_tx->vout[vi].scriptPubKey == target_script) {
+                        owner_proof_utxo = COutPoint(fund_tx->GetHash(), static_cast<uint32_t>(vi));
+                        found_vout = true;
+                        break;
+                    }
+                }
+                if (!found_vout) {
+                    throw JSONRPCError(RPC_WALLET_ERROR, "Could not locate self-funded output for target address");
+                }
             }
 
             const CScript op_return = assets::BuildProfileSetBioOpReturn(bio);

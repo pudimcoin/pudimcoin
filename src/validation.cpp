@@ -1026,6 +1026,29 @@ bool MemPoolAccept::ConsensusScriptChecks(ATMPArgs& args, Workspace& ws, Precomp
     }
 
     if (assets::g_assetdb) {
+        // Reject spending any unconfirmed asset output from a mempool parent (prevents 0-conf asset spend DoS in CreateNewBlock).
+        for (const CTxIn& txin : tx.vin) {
+            CTransactionRef parent_tx = m_pool.get(txin.prevout.hash);
+            if (!parent_tx) continue;
+            int parent_op_idx = -1;
+            assets::AssetPayload parent_payload;
+            std::string parent_err;
+            if (assets::FindAssetOpReturn(*parent_tx, parent_op_idx, parent_payload, parent_err) == assets::ParseStatus::OK) {
+                const bool has_vout1_asset = (parent_payload.opcode != assets::AssetOpCode::HANDLE_BURN &&
+                                              parent_payload.opcode != assets::AssetOpCode::HANDLE_REJECT &&
+                                              parent_payload.opcode != assets::AssetOpCode::NFT_BURN &&
+                                              parent_payload.opcode != assets::AssetOpCode::PROFILE_SET_BIO);
+                const bool has_vout2_asset = (parent_payload.opcode == assets::AssetOpCode::HANDLE_TRANSFER) ||
+                                             (parent_payload.opcode == assets::AssetOpCode::MARKET_LIST) ||
+                                             (parent_payload.opcode == assets::AssetOpCode::NFT_MINT && parent_payload.has_collection);
+                const bool is_trade_asset = (parent_payload.opcode == assets::AssetOpCode::ASSET_TRADE &&
+                                             txin.prevout.n >= 1 && txin.prevout.n <= parent_payload.trade_nft_ids.size());
+                if ((has_vout1_asset && txin.prevout.n == 1) || (has_vout2_asset && txin.prevout.n == 2) || is_trade_asset) {
+                    return state.Invalid(TxValidationResult::TX_CONFLICT, "bad-asset-unconfirmed-spend: cannot spend unconfirmed asset UTXO");
+                }
+            }
+        }
+
         std::string asset_err;
         auto prev_script = [&](size_t, size_t vin_idx, CScript& out_script) -> bool {
             if (vin_idx >= tx.vin.size()) return false;
@@ -1046,11 +1069,12 @@ bool MemPoolAccept::ConsensusScriptChecks(ATMPArgs& args, Workspace& ws, Precomp
                                        tx.vout.size() >= 2;
             const CScript assigned_script = assigns_owner ? tx.vout[1].scriptPubKey : CScript();
 
-            for (const auto& entry : m_pool.mapTx) {
+            for (auto it = m_pool.mapTx.begin(); it != m_pool.mapTx.end(); ++it) {
+                if (ws.m_all_conflicting.count(it)) continue;
                 int other_idx = -1;
                 assets::AssetPayload other_payload;
                 std::string other_err;
-                const CTransaction& other_tx = entry.GetTx();
+                const CTransaction& other_tx = it->GetTx();
                 if (assets::FindAssetOpReturn(other_tx, other_idx, other_payload, other_err) != assets::ParseStatus::OK) {
                     continue;
                 }
@@ -2836,6 +2860,25 @@ bool CChainState::ConnectTip(BlockValidationState& state, const CChainParams& ch
     LogPrint(BCLog::BENCH, "  - Writing chainstate: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime5 - nTime4) * MILLI, nTimeChainState * MICRO, nTimeChainState * MILLI / nBlocksTotal);
     // Remove conflicting transactions from the mempool.;
     m_mempool.removeForBlock(blockConnecting, pindexNew->nHeight, &disconnectpool);
+    if (assets::g_assetdb) {
+        LOCK(m_mempool.cs);
+        std::vector<CTransactionRef> stale_asset_txs;
+        for (const auto& entry : m_mempool.mapTx) {
+            int op_idx = -1;
+            assets::AssetPayload ap;
+            std::string perr;
+            const CTransaction& mtx = entry.GetTx();
+            if (assets::FindAssetOpReturn(mtx, op_idx, ap, perr) == assets::ParseStatus::OK) {
+                std::string aerr;
+                if (!assets::g_assetdb->CheckTransaction(mtx, aerr)) {
+                    stale_asset_txs.push_back(entry.GetSharedTx());
+                }
+            }
+        }
+        for (const auto& stx : stale_asset_txs) {
+            m_mempool.removeRecursive(*stx, MemPoolRemovalReason::CONFLICT);
+        }
+    }
     // Update m_chain & related variables.
     m_chain.SetTip(pindexNew);
     UpdateTip(m_mempool, pindexNew, chainparams);

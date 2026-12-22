@@ -72,7 +72,7 @@ void TxList::List(std::vector<WalletTxRecord>& tx_records, const CWalletTx& wtx,
         int op_index = -1;
         assets::AssetPayload payload;
         std::string parse_err;
-        if (assets::FindAssetOpReturn(*wtx.tx, op_index, payload, parse_err) == assets::ParseStatus::OK) {
+        if (assets::FindAssetOpReturn(*wtx.tx, op_index, payload, parse_err) == assets::ParseStatus::OK && op_index == 0) {
             WalletTxRecord tx_record(&m_wallet, &wtx);
             switch (payload.opcode) {
                 case assets::AssetOpCode::HANDLE_REGISTER:

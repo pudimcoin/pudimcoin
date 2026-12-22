@@ -147,9 +147,12 @@ static RPCHelpMan checkhandle()
         },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
         {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
             const std::string norm = assets::NormalizeHandle(request.params[0].get_str());
             const bool valid = assets::IsValidHandle(norm);
-            const bool available = valid && assets::g_assetdb && !assets::g_assetdb->HandleExists(norm);
+            const bool available = valid && !assets::g_assetdb->HandleExists(norm);
 
             UniValue res(UniValue::VOBJ);
             res.pushKV("normalized", norm);

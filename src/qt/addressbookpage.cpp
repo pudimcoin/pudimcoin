@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QSortFilterProxyModel>
 #include <QTableWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 class AddressBookSortFilterProxyModel final : public QSortFilterProxyModel
@@ -598,7 +599,8 @@ void AddressBookPage::onCancelOfferClicked()
 std::string AddressBookPage::walletRpcUri() const
 {
     if (!model || !model->getWalletModel()) return "";
-    return "/wallet/" + model->getWalletModel()->getWalletName().toStdString();
+    const QString wname = model->getWalletModel()->getWalletName();
+    return wname.isEmpty() ? "" : ("/wallet/" + QUrl::toPercentEncoding(wname).toStdString());
 }
 
 QString AddressBookPage::selectedAddress() const

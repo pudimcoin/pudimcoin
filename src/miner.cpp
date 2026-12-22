@@ -6,6 +6,7 @@
 #include <miner.h>
 
 #include <amount.h>
+#include <assets/assetdb.h>
 #include <assets/protocol.h>
 #include <chain.h>
 #include <chainparams.h>
@@ -264,14 +265,17 @@ bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& packa
 
 bool BlockAssembler::AddToBlock(CTxMemPool::txiter iter)
 {
-    if (iter->GetTx().HasMWEBTx() && !mweb_miner.AddMWEBTransaction(iter)) {
-        return false;
-    }
-
     int op_index = -1;
     assets::AssetPayload payload;
     std::string parse_err;
-    if (assets::FindAssetOpReturn(iter->GetTx(), op_index, payload, parse_err) == assets::ParseStatus::OK) {
+    const bool is_asset_tx = (assets::FindAssetOpReturn(iter->GetTx(), op_index, payload, parse_err) == assets::ParseStatus::OK);
+    if (is_asset_tx) {
+        if (assets::g_assetdb) {
+            std::string asset_err;
+            if (!assets::g_assetdb->CheckTransaction(iter->GetTx(), asset_err)) {
+                return false;
+            }
+        }
         if (!payload.handle.empty() && m_block_handles.count(payload.handle) > 0) {
             return false;
         }
@@ -289,6 +293,13 @@ bool BlockAssembler::AddToBlock(CTxMemPool::txiter iter)
         if (assigns_owner && m_block_handle_owners.count(iter->GetTx().vout[1].scriptPubKey) > 0) {
             return false;
         }
+    }
+
+    if (iter->GetTx().HasMWEBTx() && !mweb_miner.AddMWEBTransaction(iter)) {
+        return false;
+    }
+
+    if (is_asset_tx) {
         if (!payload.handle.empty()) {
             m_block_handles.insert(payload.handle);
         }
@@ -298,6 +309,9 @@ bool BlockAssembler::AddToBlock(CTxMemPool::txiter iter)
         for (const uint256& tid : payload.trade_nft_ids) {
             m_block_nfts.insert(tid);
         }
+        const bool assigns_owner = (payload.opcode == assets::AssetOpCode::HANDLE_REGISTER ||
+                                    payload.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&
+                                   iter->GetTx().vout.size() >= 2;
         if (assigns_owner) {
             m_block_handle_owners.insert(iter->GetTx().vout[1].scriptPubKey);
         }

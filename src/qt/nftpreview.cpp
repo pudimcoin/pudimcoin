@@ -27,6 +27,8 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 
 namespace nftpreview {
@@ -57,7 +59,31 @@ protected:
     }
 };
 
+std::mutex g_dispatcher_mutex;
 UiDispatcher* g_dispatcher = nullptr;
+bool g_shutting_down = false;
+
+std::mutex g_dl_sem_mutex;
+std::condition_variable g_dl_sem_cv;
+int g_active_downloads = 0;
+constexpr int kMaxConcurrentDownloads = 6;
+
+struct DownloadSlotGuard {
+    DownloadSlotGuard()
+    {
+        std::unique_lock<std::mutex> lk(g_dl_sem_mutex);
+        g_dl_sem_cv.wait(lk, []() { return g_active_downloads < kMaxConcurrentDownloads; });
+        ++g_active_downloads;
+    }
+    ~DownloadSlotGuard()
+    {
+        {
+            std::lock_guard<std::mutex> lk(g_dl_sem_mutex);
+            --g_active_downloads;
+        }
+        g_dl_sem_cv.notify_one();
+    }
+};
 
 bool IsSafeHexHash(const QString& hashHex)
 {
@@ -82,16 +108,21 @@ QString GetCacheDir()
 
 void EnsureUiDispatcher()
 {
-    if (!g_dispatcher) {
+    std::lock_guard<std::mutex> lk(g_dispatcher_mutex);
+    if (!g_dispatcher && !g_shutting_down && QCoreApplication::instance()) {
         g_dispatcher = new UiDispatcher(QCoreApplication::instance());
+        QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, []() {
+            std::lock_guard<std::mutex> quit_lk(g_dispatcher_mutex);
+            g_shutting_down = true;
+            g_dispatcher = nullptr;
+        });
     }
 }
 
 void PostToUi(std::function<void()> fn)
 {
-    if (!g_dispatcher) {
-        EnsureUiDispatcher();
-    }
+    std::lock_guard<std::mutex> lk(g_dispatcher_mutex);
+    if (g_shutting_down || !g_dispatcher) return;
     QCoreApplication::postEvent(g_dispatcher, new UiCallbackEvent(std::move(fn)));
 }
 
@@ -108,11 +139,18 @@ QString SaveCachedFile(const QString& hashHex, const QByteArray& data, const QSt
     if (!IsSafeHexHash(hashHex)) return QString();
     const QString normExt = ext.isEmpty() ? QString() : (ext.startsWith('.') ? ext : ("." + ext));
     const QString path = GetCacheDir() + "/" + hashHex.toLower() + normExt;
-    QFile f(path);
+    if (QFile::exists(path)) return path;
+    static std::atomic<uint64_t> tmpSeq{0};
+    const QString tmpPath = path + ".tmp." + QString::number(++tmpSeq);
+    QFile f(tmpPath);
     if (f.open(QIODevice::WriteOnly)) {
         f.write(data);
         f.close();
-        return path;
+        if (QFile::rename(tmpPath, path)) {
+            return path;
+        }
+        QFile::remove(tmpPath);
+        if (QFile::exists(path)) return path;
     }
     return QString();
 }
@@ -128,8 +166,11 @@ QPixmap SafeDecodePixmap(const QByteArray& data, bool* outTooHighRes, QSize* out
     QImageReader reader(&buf);
     const QSize imgSize = reader.size();
     if (outSize) *outSize = imgSize;
-    if (imgSize.isValid() && (imgSize.width() > kMaxImageDim || imgSize.height() > kMaxImageDim ||
-        static_cast<int64_t>(imgSize.width()) * imgSize.height() > kMaxImagePixels)) {
+    if (!imgSize.isValid() || imgSize.width() <= 0 || imgSize.height() <= 0) {
+        return QPixmap();
+    }
+    if (imgSize.width() > kMaxImageDim || imgSize.height() > kMaxImageDim ||
+        static_cast<int64_t>(imgSize.width()) * imgSize.height() > kMaxImagePixels) {
         if (outTooHighRes) *outTooHighRes = true;
         return QPixmap();
     }
@@ -188,6 +229,11 @@ void LoadThumbnailAsync(QObject* owner,
     QPointer<QObject> ownerPtr(owner);
     QPointer<QLabel> labelPtr(label);
     std::thread([ownerPtr, labelPtr, uri, expectedHash, isCurrent]() {
+        DownloadSlotGuard slot;
+        {
+            std::lock_guard<std::mutex> lk(g_dispatcher_mutex);
+            if (g_shutting_down) return;
+        }
         QByteArray data;
         QString ct, err;
         bool tooLarge = false;

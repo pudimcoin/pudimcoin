@@ -47,10 +47,20 @@ QString ResolveHttpUrl(const QString& uri)
     if (scheme != "http" && scheme != "https") return QString();
 
     const QString host = parsed.host().toLower();
-    if (host.isEmpty() || host == "localhost" || host == "::1" || host.endsWith(".local") ||
+    if (host.isEmpty() || host == "localhost" || host == "::1" || host == "::" ||
+        host.startsWith("::ffff:") || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd") ||
+        host.endsWith(".local") || host.endsWith(".localhost") || host.endsWith(".internal") ||
         host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") ||
-        host.startsWith("169.254.") || host == "0.0.0.0") {
+        host.startsWith("169.254.") || host.startsWith("0.")) {
         return QString();
+    }
+    if (host.startsWith("100.")) {
+        const QStringList parts = host.split('.');
+        if (parts.size() == 4) {
+            bool ok = false;
+            int second = parts[1].toInt(&ok);
+            if (ok && second >= 64 && second <= 127) return QString();
+        }
     }
     if (host.startsWith("172.")) {
         const QStringList parts = host.split('.');
@@ -128,6 +138,11 @@ static bool WinHttpDownload(const QString& urlStr,
         return false;
     }
 
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
+
+    const qint64 effectiveMaxBytes = (maxBytes > 0) ? maxBytes : (512LL * 1024 * 1024);
+
     bool ok = false;
     if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         WinHttpReceiveResponse(hRequest, nullptr)) {
@@ -150,9 +165,9 @@ static bool WinHttpDownload(const QString& urlStr,
                 qint64 contentLen = QString::fromWCharArray(clBuf).trimmed().toLongLong(&parsed);
                 if (parsed && contentLen > 0) {
                     if (outContentLength) *outContentLength = contentLen;
-                    if (maxBytes > 0 && contentLen > maxBytes) {
+                    if (contentLen > effectiveMaxBytes) {
                         if (outTooLarge) *outTooLarge = true;
-                        outError = QString::fromUtf8("Arquivo maior que %1 MB.").arg(maxBytes / (1024 * 1024));
+                        outError = QString::fromUtf8("Arquivo maior que %1 MB.").arg(effectiveMaxBytes / (1024 * 1024));
                         WinHttpCloseHandle(hRequest);
                         WinHttpCloseHandle(hConnect);
                         WinHttpCloseHandle(hSession);
@@ -165,9 +180,9 @@ static bool WinHttpDownload(const QString& urlStr,
             DWORD avail = 0;
             ok = true;
             while (WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0) {
-                if (maxBytes > 0 && outData.size() + static_cast<qint64>(avail) > maxBytes) {
+                if (outData.size() + static_cast<qint64>(avail) > effectiveMaxBytes) {
                     if (outTooLarge) *outTooLarge = true;
-                    outError = QString::fromUtf8("Arquivo maior que %1 MB.").arg(maxBytes / (1024 * 1024));
+                    outError = QString::fromUtf8("Arquivo maior que %1 MB.").arg(effectiveMaxBytes / (1024 * 1024));
                     ok = false;
                     break;
                 }
@@ -305,11 +320,8 @@ bool DownloadUrl(const QString& uri,
     return WinHttpDownload(url, outData, outContentType, outError, maxBytes, outTooLarge, outContentLength);
 #else
     QProcess proc;
-    QStringList args = {"-fsSL", "--max-time", "60"};
-    if (maxBytes > 0) {
-        args << "--max-filesize" << QString::number(maxBytes);
-    }
-    args << url;
+    const qint64 effectiveMaxBytes = (maxBytes > 0) ? maxBytes : (512LL * 1024 * 1024);
+    QStringList args = {"-fsS", "--proto", "=http,https", "--max-time", "60", "--max-filesize", QString::number(effectiveMaxBytes), url};
     proc.start("curl", args);
     if (!proc.waitForFinished(65000) || proc.exitCode() != 0) {
         if (proc.exitCode() == 63) {

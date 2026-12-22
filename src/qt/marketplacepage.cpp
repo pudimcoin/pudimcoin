@@ -167,7 +167,11 @@ MarketplacePage::MarketplacePage(const PlatformStyle* _platformStyle, QWidget* p
     });
 
     connect(refreshBtn, &QPushButton::clicked, this, &MarketplacePage::refreshListings);
-    connect(searchEdit, &QLineEdit::textChanged, this, &MarketplacePage::rebuildGrid);
+    QTimer* searchDebounce = new QTimer(this);
+    searchDebounce->setSingleShot(true);
+    searchDebounce->setInterval(250);
+    connect(searchDebounce, &QTimer::timeout, this, &MarketplacePage::rebuildGrid);
+    connect(searchEdit, &QLineEdit::textChanged, this, [searchDebounce](const QString&) { searchDebounce->start(); });
     connect(filterCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &MarketplacePage::rebuildGrid);
     connect(sortCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &MarketplacePage::rebuildGrid);
     connect(buyBtn, &QPushButton::clicked, this, &MarketplacePage::onBuyClicked);
