@@ -1,15 +1,15 @@
 #ifndef BITCOIN_QT_MARKETPLACEPAGE_H
 #define BITCOIN_QT_MARKETPLACEPAGE_H
 
-#include <QPixmap>
 #include <QWidget>
 
 #include <atomic>
-#include <map>
 #include <string>
 #include <vector>
 
 class ClientModel;
+class NftCardWidget;
+class NftPreviewWidget;
 class PlatformStyle;
 class WalletModel;
 
@@ -17,14 +17,10 @@ class QComboBox;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
-class QMovie;
-class QProgressBar;
 class QPushButton;
 class QResizeEvent;
 class QScrollArea;
 class QShowEvent;
-class QStackedWidget;
-class QTimer;
 
 class MarketplacePage : public QWidget
 {
@@ -46,9 +42,6 @@ protected:
 
 private Q_SLOTS:
     void onBuyClicked();
-    void onPlayAudioClicked();
-    void onOpenLinkClicked();
-    void onForceDownloadClicked();
     void rebuildGrid();
 
 private:
@@ -72,11 +65,6 @@ private:
     bool executeWalletRpc(const std::string& command, QString& outJson, QString& outError) const;
     void relayoutGrid();
     void selectListing(int index);
-    void clearDetailPreview();
-    void updateDetailScaling();
-    void renderVerifiedDetail(const QByteArray& data, const QString& uri, const QString& contentType, const QString& expectedHash);
-    void loadDetailMediaAsync(const QString& nftId, const QString& uri, const QString& expectedHash, bool allowLarge = false);
-    void loadCardThumbAsync(const QString& nftId, const QString& uri, const QString& expectedHash, QLabel* thumbLabel, uint64_t gridGen);
 
     const PlatformStyle* platformStyle{nullptr};
     ClientModel* clientModel{nullptr};
@@ -84,20 +72,12 @@ private:
 
     QLineEdit* searchEdit{nullptr};
     QComboBox* filterCombo{nullptr};
+    QComboBox* sortCombo{nullptr};
     QScrollArea* gridScroll{nullptr};
     QWidget* gridContainer{nullptr};
     QGridLayout* gridLayout{nullptr};
 
-    QStackedWidget* previewStack{nullptr};
-    QLabel* previewLabel{nullptr};
-    QWidget* audioPlayerWidget{nullptr};
-    QPushButton* playAudioBtn{nullptr};
-    QProgressBar* audioProgressBar{nullptr};
-    QLabel* audioTimeLabel{nullptr};
-    QTimer* audioTimer{nullptr};
-    QPushButton* forceDownloadBtn{nullptr};
-    QPushButton* openLinkBtn{nullptr};
-    QLabel* hashBadgeLabel{nullptr};
+    NftPreviewWidget* previewWidget{nullptr};
 
     QLabel* detailNameLabel{nullptr};
     QLabel* detailPriceLabel{nullptr};
@@ -108,20 +88,15 @@ private:
     QLabel* detailDescLabel{nullptr};
     QPushButton* buyBtn{nullptr};
 
-    QPixmap currentFullPixmap;
-    QMovie* activeMovie{nullptr};
-    QString currentAudioPath;
-    bool audioPlaying{false};
     QString selectedNftId;
     QString currentRenderedNftId;
     int selectedIndex{-1};
     int currentGridCols{0};
 
-    std::atomic<uint64_t> detailLoadSeq{0};
     std::atomic<uint64_t> gridGenSeq{0};
     std::vector<ListingItem> m_listings;
     std::vector<int> m_filteredIndices;
-    std::vector<QWidget*> m_cardWidgets;
+    std::vector<NftCardWidget*> m_cardWidgets;
 };
 
 #endif // BITCOIN_QT_MARKETPLACEPAGE_H

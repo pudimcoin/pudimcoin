@@ -6767,6 +6767,156 @@ static RPCHelpMan accepttradeoffer()
     };
 }
 
+static RPCHelpMan setprofilebio()
+{
+    return RPCHelpMan{"setprofilebio",
+        "\nSet or update the on-chain profile bio for an address owned by this wallet (pass empty string to clear).\n" + HELP_REQUIRING_PASSPHRASE,
+        {
+            {"bio", RPCArg::Type::STR, RPCArg::Optional::NO, "Profile bio text (max 250 bytes UTF-8; empty string clears bio)."},
+            {"address", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Optional Pudimcoin address or @handle owned by this wallet."},
+        },
+        RPCResult{RPCResult::Type::OBJ, "", "", {{RPCResult::Type::ELISION, "", ""}}},
+        RPCExamples{HelpExampleCli("setprofilebio", "\"Colecionadora de NFTs de Pudim!\" \"@alice\"")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            EnsureWalletIsUnlocked(pwallet);
+
+            const std::string bio = request.params[0].get_str();
+            if (!assets::IsValidAssetText(bio, assets::PROFILE_BIO_MAX_LEN)) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid bio (max 250 bytes UTF-8, no NUL bytes)");
+            }
+
+            std::vector<COutputCoin> available;
+            pwallet->AvailableCoins(available);
+
+            CScript target_script;
+            std::string target_addr;
+            if (!request.params[1].isNull() && !request.params[1].get_str().empty()) {
+                const std::string addr_or_handle = request.params[1].get_str();
+                if (addr_or_handle[0] == '@') {
+                    assets::HandleRecord hrec;
+                    if (!assets::g_assetdb->GetHandle(addr_or_handle, hrec)) {
+                        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Handle not found: " + addr_or_handle);
+                    }
+                    target_script = hrec.owner_script;
+                    CTxDestination d;
+                    if (ExtractDestination(target_script, d)) target_addr = EncodeDestination(d);
+                } else {
+                    CTxDestination dest = DecodeDestination(addr_or_handle);
+                    if (!IsValidDestination(dest)) {
+                        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Pudimcoin address: " + addr_or_handle);
+                    }
+                    target_script = GetScriptForDestination(dest);
+                    target_addr = EncodeDestination(dest);
+                }
+            } else {
+                for (const auto& hrec : assets::g_assetdb->ListHandles(10000, 0)) {
+                    if (pwallet->IsMine(DestinationAddr(hrec.owner_script)) == ISMINE_SPENDABLE) {
+                        target_script = hrec.owner_script;
+                        CTxDestination d;
+                        if (ExtractDestination(target_script, d)) target_addr = EncodeDestination(d);
+                        break;
+                    }
+                }
+                if (target_script.empty()) {
+                    for (const COutputCoin& coin : available) {
+                        if (coin.IsMWEB()) continue;
+                        const COutput& out = boost::get<COutput>(coin.m_output);
+                        if (!out.tx || !out.tx->tx) continue;
+                        const COutPoint op(out.tx->GetHash(), out.i);
+                        if (assets::g_assetdb->IsAssetOutPoint(op)) continue;
+                        const CScript& spk = out.tx->tx->vout[out.i].scriptPubKey;
+                        if (!spk.IsUnspendable() && pwallet->IsMine(DestinationAddr(spk)) == ISMINE_SPENDABLE) {
+                            target_script = spk;
+                            CTxDestination d;
+                            if (ExtractDestination(target_script, d)) target_addr = EncodeDestination(d);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (target_script.empty() || pwallet->IsMine(DestinationAddr(target_script)) != ISMINE_SPENDABLE) {
+                throw JSONRPCError(RPC_WALLET_ERROR, "Target address is not owned by the active wallet");
+            }
+
+            COutPoint owner_proof_utxo;
+            bool found_utxo = false;
+            for (const COutputCoin& coin : available) {
+                if (coin.IsMWEB()) continue;
+                const COutput& out = boost::get<COutput>(coin.m_output);
+                if (!out.tx || !out.tx->tx) continue;
+                const COutPoint op(out.tx->GetHash(), out.i);
+                if (assets::g_assetdb->IsAssetOutPoint(op)) continue;
+                if (out.tx->tx->vout[out.i].scriptPubKey == target_script) {
+                    owner_proof_utxo = op;
+                    found_utxo = true;
+                    break;
+                }
+            }
+            if (!found_utxo) {
+                // Self-fund the target address with a tiny spendable UTXO so it can cryptographically sign PROFILE_SET_BIO in the same block.
+                std::vector<CRecipient> fund_recips;
+                fund_recips.push_back({DestinationAddr(target_script), 10 * assets::ASSET_UTXO_VALUE, false});
+                CCoinControl fund_cc;
+                CAmount fund_fee = 0;
+                int fund_change_pos = 1;
+                bilingual_str fund_err;
+                CTransactionRef fund_tx;
+                FeeCalculation fund_fee_calc;
+                if (!pwallet->CreateTransaction(fund_recips, fund_tx, fund_fee, fund_change_pos, fund_err, fund_cc, fund_fee_calc, true)) {
+                    throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, fund_err.original);
+                }
+                mapValue_t fund_map;
+                fund_map["comment"] = "Self-fund address for profile bio";
+                pwallet->CommitTransaction(fund_tx, std::move(fund_map), {});
+                owner_proof_utxo = COutPoint(fund_tx->GetHash(), 0);
+            }
+
+            const CScript op_return = assets::BuildProfileSetBioOpReturn(bio);
+            std::vector<CRecipient> recipients;
+            recipients.push_back({DestinationAddr(op_return), 0, false});
+            recipients.push_back({DestinationAddr(target_script), assets::ASSET_UTXO_VALUE, false});
+
+            CCoinControl coin_control;
+            coin_control.Select(owner_proof_utxo);
+            coin_control.fAllowOtherInputs = true;
+
+            CAmount nFeeRequired = 0;
+            int nChangePosRet = 2;
+            bilingual_str error;
+            CTransactionRef tx;
+            FeeCalculation fee_calc_out;
+            if (!pwallet->CreateTransaction(recipients, tx, nFeeRequired, nChangePosRet, error, coin_control, fee_calc_out, true)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, error.original);
+            }
+
+            mapValue_t map_value;
+            map_value["comment"] = "Update profile bio " + target_addr;
+            pwallet->CommitTransaction(tx, std::move(map_value), {});
+
+            std::string handle;
+            assets::g_assetdb->OwnerHasHandle(target_script, handle);
+
+            UniValue res(UniValue::VOBJ);
+            res.pushKV("address", target_addr);
+            res.pushKV("handle", handle.empty() ? "" : "@" + handle);
+            res.pushKV("bio", bio);
+            res.pushKV("txid", tx->GetHash().GetHex());
+            return res;
+        },
+    };
+}
+
 Span<const CRPCCommand> GetWalletRPCCommands()
 {
 // clang-format off
@@ -6797,6 +6947,7 @@ static const CRPCCommand commands[] =
     { "wallet",             "mintnft",                        &mintnft,                     {"name", "description", "uri", "content_hash", "collection_id", "address"} },
     { "wallet",             "registerhandle",                 &registerhandle,              {"handle", "address"} },
     { "wallet",             "rejecthandle",                   &rejecthandle,                {"handle"} },
+    { "wallet",             "setprofilebio",                  &setprofilebio,               {"bio", "address"} },
     { "wallet",             "transferhandle",                 &transferhandle,              {"handle", "address"} },
     { "wallet",             "transfernft",                    &transfernft,                 {"nft_id", "address"} },
     { "wallet",             "updatenfturi",                   &updatenfturi,                {"nft_id", "uri"} },

@@ -298,6 +298,17 @@ CScript BuildAssetTradeOpReturn(const std::vector<uint256>& nft_ids)
     return CScript() << OP_RETURN << data;
 }
 
+CScript BuildProfileSetBioOpReturn(const std::string& bio)
+{
+    std::vector<unsigned char> data;
+    data.reserve(7 + bio.size());
+    data.insert(data.end(), ASSET_MAGIC, ASSET_MAGIC + 4);
+    data.push_back(ASSET_PROTOCOL_VERSION);
+    data.push_back(static_cast<uint8_t>(AssetOpCode::PROFILE_SET_BIO));
+    AppendString8(data, bio);
+    return CScript() << OP_RETURN << data;
+}
+
 ParseStatus ParseAssetOpReturn(const CScript& script, AssetPayload& out, std::string& err)
 {
     if (script.empty() || script[0] != OP_RETURN) {
@@ -502,6 +513,18 @@ ParseStatus ParseAssetOpReturn(const CScript& script, AssetPayload& out, std::st
             }
             if (pos != data.size()) {
                 err = "trailing bytes in asset trade payload";
+                return ParseStatus::INVALID;
+            }
+            return ParseStatus::OK;
+        }
+        case AssetOpCode::PROFILE_SET_BIO: {
+            if (!ReadString8(data, pos, out.description) ||
+                pos != data.size()) {
+                err = "malformed profile bio payload";
+                return ParseStatus::INVALID;
+            }
+            if (!IsValidAssetText(out.description, PROFILE_BIO_MAX_LEN)) {
+                err = "invalid profile bio text";
                 return ParseStatus::INVALID;
             }
             return ParseStatus::OK;

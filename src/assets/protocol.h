@@ -27,6 +27,7 @@ static constexpr size_t ASSET_DESC_MAX_LEN = 160;
 static constexpr size_t ASSET_URI_MAX_LEN = 180;
 static constexpr size_t MARKET_MAX_ALLOWED_BUYERS = 5;
 static constexpr size_t TRADE_MAX_NFTS = 10;
+static constexpr size_t PROFILE_BIO_MAX_LEN = 250;
 
 enum class AssetOpCode : uint8_t {
     NONE = 0x00,
@@ -45,6 +46,7 @@ enum class AssetOpCode : uint8_t {
     MARKET_CANCEL = 0x21,
     ASSET_TRADE = 0x22,
     MARKET_BUY = 0x23,
+    PROFILE_SET_BIO = 0x30,
 };
 
 enum class AssetType : uint8_t {
@@ -104,6 +106,7 @@ CScript BuildMarketListOpReturn(const uint256& nft_id, CAmount price, const std:
 CScript BuildMarketCancelOpReturn(const uint256& nft_id);
 CScript BuildMarketBuyOpReturn(const uint256& nft_id);
 CScript BuildAssetTradeOpReturn(const std::vector<uint256>& nft_ids);
+CScript BuildProfileSetBioOpReturn(const std::string& bio);
 ParseStatus ParseAssetOpReturn(const CScript& script, AssetPayload& out, std::string& err);
 ParseStatus FindAssetOpReturn(const CTransaction& tx, int& out_index, AssetPayload& out, std::string& err);
 

@@ -3,6 +3,7 @@
 #include <qt/clientmodel.h>
 #include <qt/guiutil.h>
 #include <qt/nftmedia.h>
+#include <qt/nftpreview.h>
 #include <qt/platformstyle.h>
 #include <qt/rpcconsole.h>
 #include <qt/transactiontablemodel.h>
@@ -59,85 +60,10 @@
 
 namespace {
 
-struct GuiCallbackEvent : public QEvent {
-    static constexpr QEvent::Type kType = static_cast<QEvent::Type>(QEvent::User + 101);
-    std::function<void()> fn;
-    explicit GuiCallbackEvent(std::function<void()> f) : QEvent(kType), fn(std::move(f)) {}
-};
-
-class GuiDispatcher : public QObject {
-public:
-    explicit GuiDispatcher(QObject* parent = nullptr) : QObject(parent) {}
-protected:
-    bool event(QEvent* e) override
-    {
-        if (e->type() == GuiCallbackEvent::kType) {
-            auto* cb = static_cast<GuiCallbackEvent*>(e);
-            if (cb->fn) cb->fn();
-            return true;
-        }
-        return QObject::event(e);
-    }
-};
-
-GuiDispatcher* GetGuiDispatcher()
-{
-    static GuiDispatcher* dispatcher = new GuiDispatcher(QCoreApplication::instance());
-    return dispatcher;
-}
-
-void PostToGui(std::function<void()> fn)
-{
-    QCoreApplication::postEvent(GetGuiDispatcher(), new GuiCallbackEvent(std::move(fn)));
-}
-
 std::string QuoteRpcArg(const QString& s)
 {
     UniValue v(UniValue::VSTR, s.toStdString());
     return v.write();
-}
-
-QString GetNftCacheDir()
-{
-    QString base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    if (base.isEmpty()) base = QDir::tempPath();
-    QDir dir(base + "/pudimcoin_nft_cache");
-    if (!dir.exists()) dir.mkpath(".");
-    return dir.absolutePath();
-}
-
-bool IsSafeHexHash(const QString& hashHex)
-{
-    if (hashHex.size() != 64) return false;
-    for (QChar c : hashHex) {
-        const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-        if (!ok) return false;
-    }
-    return true;
-}
-
-QString FindCachedFileByHash(const QString& hashHex)
-{
-    if (!IsSafeHexHash(hashHex)) return QString();
-    QDir dir(GetNftCacheDir());
-    QStringList matches = dir.entryList({hashHex.toLower() + ".*"}, QDir::Files);
-    if (!matches.isEmpty()) {
-        return dir.absoluteFilePath(matches.first());
-    }
-    return QString();
-}
-
-QString SaveCachedFile(const QString& hashHex, const QByteArray& data, const QString& ext)
-{
-    if (!IsSafeHexHash(hashHex)) return QString();
-    QString path = GetNftCacheDir() + "/" + hashHex.toLower() + ext;
-    QFile f(path);
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(data);
-        f.close();
-        return path;
-    }
-    return QString();
 }
 
 } // namespace
@@ -200,96 +126,8 @@ NftsPage::NftsPage(const PlatformStyle* _platformStyle, QWidget* parent)
     detailLayout->setContentsMargins(12, 12, 12, 12);
     detailLayout->setSpacing(6);
 
-    previewStack = new QStackedWidget(detailFrame);
-    previewStack->setFixedHeight(220);
-    previewStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-
-    previewLabel = new QLabel(tr("Selecione um NFT"), previewStack);
-    previewLabel->setTextFormat(Qt::PlainText);
-    previewLabel->setAlignment(Qt::AlignCenter);
-    previewLabel->setWordWrap(true);
-    previewLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    previewLabel->setStyleSheet("QLabel { background-color: #e4e8ee; border: 1px solid #c9d1db; border-radius: 4px; color: #555; padding: 0px; }");
-    previewStack->addWidget(previewLabel);
-
-    audioPlayerWidget = new QWidget(previewStack);
-    audioPlayerWidget->setStyleSheet("QWidget#audioPlayerCard { background-color: #1f2630; border: 1px solid #354152; border-radius: 6px; }");
-    audioPlayerWidget->setObjectName("audioPlayerCard");
-    QVBoxLayout* audioLayout = new QVBoxLayout(audioPlayerWidget);
-    audioLayout->setContentsMargins(16, 18, 16, 18);
-    audioLayout->setSpacing(14);
-    audioLayout->addStretch();
-
-    playAudioBtn = new QPushButton(QString::fromUtf8("\u25B6"), audioPlayerWidget);
-    playAudioBtn->setFixedSize(64, 64);
-    playAudioBtn->setFocusPolicy(Qt::NoFocus);
-    playAudioBtn->setCursor(Qt::PointingHandCursor);
-    playAudioBtn->setStyleSheet("QPushButton { background-color: #3b82f6; color: white; border: none; outline: none; border-radius: 32px; font-size: 24px; font-weight: bold; } "
-                                "QPushButton:hover { background-color: #2563eb; } "
-                                "QPushButton:pressed { background-color: #1d4ed8; }");
-    QHBoxLayout* playBtnRow = new QHBoxLayout();
-    playBtnRow->addStretch();
-    playBtnRow->addWidget(playAudioBtn);
-    playBtnRow->addStretch();
-    audioLayout->addLayout(playBtnRow);
-
-    audioProgressBar = new QProgressBar(audioPlayerWidget);
-    audioProgressBar->setRange(0, 1000);
-    audioProgressBar->setValue(0);
-    audioProgressBar->setTextVisible(false);
-    audioProgressBar->setFixedHeight(8);
-    audioProgressBar->setStyleSheet("QProgressBar { background-color: #374151; border: none; border-radius: 4px; } "
-                                    "QProgressBar::chunk { background-color: #3b82f6; border-radius: 4px; }");
-    audioLayout->addWidget(audioProgressBar);
-
-    audioTimeLabel = new QLabel("00:00 / 00:00", audioPlayerWidget);
-    audioTimeLabel->setTextFormat(Qt::PlainText);
-    audioTimeLabel->setAlignment(Qt::AlignCenter);
-    audioTimeLabel->setStyleSheet("QLabel { color: #cbd5e1; font-size: 11px; background: transparent; border: none; }");
-    audioLayout->addWidget(audioTimeLabel);
-    audioLayout->addStretch();
-
-    previewStack->addWidget(audioPlayerWidget);
-    previewStack->setCurrentIndex(0);
-    detailLayout->addWidget(previewStack);
-
-    audioTimer = new QTimer(this);
-    audioTimer->setInterval(250);
-    connect(audioTimer, &QTimer::timeout, this, [this]() {
-        int posMs = 0, lenMs = 0;
-        bool playing = false;
-        if (!nftmedia::GetAudioProgress(posMs, lenMs, playing)) return;
-        auto fmt = [](int ms) {
-            int secs = ms / 1000;
-            return QString("%1:%2").arg(secs / 60, 2, 10, QChar('0')).arg(secs % 60, 2, 10, QChar('0'));
-        };
-        if (lenMs > 0) {
-            audioProgressBar->setRange(0, lenMs);
-            audioProgressBar->setValue(posMs);
-            audioTimeLabel->setText(fmt(posMs) + " / " + fmt(lenMs));
-        }
-        if (!playing && audioPlaying) {
-            audioPlaying = false;
-            audioTimer->stop();
-            playAudioBtn->setText(QString::fromUtf8("\u25B6"));
-            audioProgressBar->setValue(0);
-        }
-    });
-
-    forceDownloadBtn = new QPushButton(tr("Baixar e carregar (> 200 MB)"), detailFrame);
-    forceDownloadBtn->setVisible(false);
-    detailLayout->addWidget(forceDownloadBtn);
-
-    openLinkBtn = new QPushButton(tr("Abrir / Baixar arquivo"), detailFrame);
-    openLinkBtn->setVisible(false);
-    detailLayout->addWidget(openLinkBtn);
-
-    hashBadgeLabel = new QLabel(detailFrame);
-    hashBadgeLabel->setTextFormat(Qt::PlainText);
-    hashBadgeLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    hashBadgeLabel->setWordWrap(true);
-    hashBadgeLabel->setVisible(false);
-    detailLayout->addWidget(hashBadgeLabel);
+    previewWidget = new NftPreviewWidget(220, detailFrame);
+    detailLayout->addWidget(previewWidget);
 
     detailNameLabel = new QLabel(detailFrame);
     detailNameLabel->setTextFormat(Qt::PlainText);
@@ -488,9 +326,6 @@ NftsPage::NftsPage(const PlatformStyle* _platformStyle, QWidget* parent)
     connect(copyNftIdBtn, &QPushButton::clicked, this, &NftsPage::onCopyNftIdClicked);
     connect(mintInColBtn, &QPushButton::clicked, this, &NftsPage::onMintInSelectedCollectionClicked);
     connect(copyColIdBtn, &QPushButton::clicked, this, &NftsPage::onCopyCollectionIdClicked);
-    connect(playAudioBtn, &QPushButton::clicked, this, &NftsPage::onPlayAudioClicked);
-    connect(forceDownloadBtn, &QPushButton::clicked, this, &NftsPage::onForceDownloadClicked);
-    connect(openLinkBtn, &QPushButton::clicked, this, &NftsPage::onOpenLinkClicked);
     connect(loadCpBtn, &QPushButton::clicked, this, &NftsPage::onLoadCounterpartyNftsClicked);
     connect(createOfferBtn, &QPushButton::clicked, this, &NftsPage::onCreateTradeOfferClicked);
     connect(copyTradeCodeBtn, &QPushButton::clicked, this, [this]() {
@@ -510,8 +345,6 @@ NftsPage::NftsPage(const PlatformStyle* _platformStyle, QWidget* parent)
 
 NftsPage::~NftsPage()
 {
-    nftmedia::StopAudio();
-    clearMediaPreview();
 }
 
 void NftsPage::setClientModel(ClientModel* _clientModel)
@@ -559,49 +392,10 @@ bool NftsPage::executeWalletRpc(const std::string& command, QString& outJson, QS
     return true;
 }
 
-void NftsPage::clearMediaPreview()
-{
-    nftmedia::StopAudio();
-    if (audioTimer) audioTimer->stop();
-    audioPlaying = false;
-    currentAudioPath.clear();
-    if (playAudioBtn) playAudioBtn->setText(tr("▶"));
-    if (audioProgressBar) audioProgressBar->setValue(0);
-    if (audioTimeLabel) audioTimeLabel->setText("00:00 / 00:00");
-    if (previewStack) previewStack->setCurrentIndex(0);
-    if (forceDownloadBtn) forceDownloadBtn->setVisible(false);
-    openLinkBtn->setVisible(false);
-    currentFullPixmap = QPixmap();
-    if (activeMovie) {
-        activeMovie->stop();
-        previewLabel->setMovie(nullptr);
-        delete activeMovie;
-        activeMovie = nullptr;
-    }
-    previewLabel->setPixmap(QPixmap());
-}
-
-void NftsPage::updatePreviewScaling()
-{
-    QSize box = previewLabel->contentsRect().size();
-    if (box.width() < 20 || box.height() < 20) return;
-
-    if (!currentFullPixmap.isNull()) {
-        previewLabel->setPixmap(currentFullPixmap.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    } else if (activeMovie && activeMovie->isValid()) {
-        QSize orig = activeMovie->frameRect().size();
-        if (orig.isValid() && !orig.isEmpty()) {
-            activeMovie->setScaledSize(orig.scaled(box, Qt::KeepAspectRatio));
-        } else {
-            activeMovie->setScaledSize(box);
-        }
-    }
-}
-
 void NftsPage::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    updatePreviewScaling();
+    if (previewWidget) previewWidget->updateScaling();
 }
 
 void NftsPage::refreshAll()
@@ -773,154 +567,13 @@ void NftsPage::onCollectionSelectionChanged()
     mintInColBtn->setEnabled(canMint);
 }
 
-void NftsPage::renderVerifiedMedia(const QByteArray& data, const QString& uri, const QString& contentType, const QString& expectedHash)
-{
-    clearMediaPreview();
-
-    const nftmedia::MediaKind kind = nftmedia::DetectMediaKind(data, uri, contentType);
-    const QString ext = nftmedia::SuggestedExtension(data, uri, kind);
-    const QString cachedPath = (kind != nftmedia::MediaKind::Other) ? SaveCachedFile(expectedHash, data, ext) : QString();
-
-    hashBadgeLabel->setVisible(true);
-    hashBadgeLabel->setText(tr("✔ Integridade verificada (SHA-256)"));
-    hashBadgeLabel->setStyleSheet("QLabel { color: #2e7d32; font-weight: bold; font-size: 11px; }");
-
-    if (kind == nftmedia::MediaKind::Image || kind == nftmedia::MediaKind::Gif) {
-        QByteArray copy = data;
-        QBuffer buf(&copy);
-        buf.open(QIODevice::ReadOnly);
-        QImageReader reader(&buf);
-        QSize imgSize = reader.size();
-        if (imgSize.isValid() && (imgSize.width() > 4096 || imgSize.height() > 4096 ||
-            static_cast<int64_t>(imgSize.width()) * imgSize.height() > 16777216)) {
-            previewStack->setCurrentIndex(0);
-            previewLabel->setText(tr("⚠ Imagem com resolução muito alta (%1x%2).\nUse o botão abaixo para abrir ou baixar.").arg(imgSize.width()).arg(imgSize.height()));
-            openLinkBtn->setVisible(true);
-            return;
-        }
-    }
-
-    if (kind == nftmedia::MediaKind::Gif && !cachedPath.isEmpty()) {
-        activeMovie = new QMovie(cachedPath, QByteArray(), this);
-        if (activeMovie->isValid()) {
-            previewStack->setCurrentIndex(0);
-            previewLabel->setText("");
-            previewLabel->setMovie(activeMovie);
-            activeMovie->jumpToFrame(0);
-            updatePreviewScaling();
-            activeMovie->start();
-            openLinkBtn->setVisible(true);
-            return;
-        }
-        delete activeMovie;
-        activeMovie = nullptr;
-    }
-
-    if (kind == nftmedia::MediaKind::Image || kind == nftmedia::MediaKind::Gif) {
-        QPixmap pix;
-        if (pix.loadFromData(data) && !pix.isNull()) {
-            previewStack->setCurrentIndex(0);
-            currentFullPixmap = std::move(pix);
-            previewLabel->setText("");
-            updatePreviewScaling();
-            openLinkBtn->setVisible(true);
-            return;
-        }
-    }
-
-    if (kind == nftmedia::MediaKind::Audio && !cachedPath.isEmpty()) {
-        currentAudioPath = cachedPath;
-        audioProgressBar->setValue(0);
-        audioTimeLabel->setText("00:00 / 00:00");
-        previewStack->setCurrentIndex(1);
-        openLinkBtn->setVisible(true);
-        return;
-    }
-
-    previewStack->setCurrentIndex(0);
-    previewLabel->setText("");
-    previewLabel->setPixmap(QApplication::style()->standardIcon(QStyle::SP_FileIcon).pixmap(96, 96));
-    openLinkBtn->setVisible(true);
-}
-
-void NftsPage::loadMediaAsync(const QString& nftId, const QString& uri, const QString& expectedHash, bool allowLarge)
-{
-    const uint64_t seq = ++mediaLoadSeq;
-    clearMediaPreview();
-
-    QString cachedPath = FindCachedFileByHash(expectedHash);
-    if (!cachedPath.isEmpty()) {
-        QFile f(cachedPath);
-        if (f.open(QIODevice::ReadOnly)) {
-            QByteArray cachedData = f.readAll();
-            f.close();
-            if (nftmedia::ComputeSha256Hex(cachedData).compare(expectedHash, Qt::CaseInsensitive) == 0) {
-                renderVerifiedMedia(cachedData, uri, QString(), expectedHash);
-                return;
-            }
-        }
-    }
-
-    previewLabel->setText(allowLarge ? tr("Baixando arquivo grande... aguarde.") : tr("Carregando mídia do link..."));
-    hashBadgeLabel->setVisible(false);
-    openLinkBtn->setVisible(true);
-
-    GetGuiDispatcher();
-    QPointer<NftsPage> self(this);
-    const qint64 maxBytes = allowLarge ? 0 : nftmedia::AUTO_DOWNLOAD_MAX_BYTES;
-    std::thread([self, seq, nftId, uri, expectedHash, maxBytes]() {
-        QByteArray data;
-        QString contentType;
-        QString err;
-        bool tooLarge = false;
-        qint64 contentLen = -1;
-        bool ok = nftmedia::DownloadUrl(uri, data, contentType, err, maxBytes, &tooLarge, &contentLen);
-        PostToGui([self, seq, nftId, uri, expectedHash, ok, data, contentType, err, tooLarge, contentLen]() {
-            if (!self || self->mediaLoadSeq.load() != seq) return;
-            if (!ok) {
-                self->clearMediaPreview();
-                if (tooLarge) {
-                    QString sizeInfo = contentLen > 0
-                        ? QString::number(static_cast<double>(contentLen) / (1024.0 * 1024.0), 'f', 1) + " MB"
-                        : tr("mais de 200 MB");
-                    self->previewLabel->setText(tr("⚠ Arquivo grande (%1).\nDownload automático pausado para economizar banda e memória.\nClique abaixo para baixar e exibir.").arg(sizeInfo));
-                    self->forceDownloadBtn->setText(tr("Baixar e carregar (%1)").arg(sizeInfo));
-                    self->forceDownloadBtn->setVisible(true);
-                    self->openLinkBtn->setVisible(true);
-                    return;
-                }
-                self->previewLabel->setText(tr("⚠ Não foi possível carregar o arquivo.\n%1").arg(err));
-                self->hashBadgeLabel->setVisible(true);
-                self->hashBadgeLabel->setText(tr("⚠ Link indisponível — o dono pode usar \"Trocar link\" com uma cópia idêntica do arquivo."));
-                self->hashBadgeLabel->setStyleSheet("QLabel { color: #a94442; font-weight: bold; font-size: 11px; }");
-                self->openLinkBtn->setVisible(true);
-                return;
-            }
-            const QString actualHash = nftmedia::ComputeSha256Hex(data);
-            if (actualHash.compare(expectedHash, Qt::CaseInsensitive) != 0) {
-                self->clearMediaPreview();
-                self->previewLabel->setText(tr("⚠ Arquivo bloqueado: o conteúdo do link não corresponde ao hash SHA-256 registrado neste NFT."));
-                self->hashBadgeLabel->setVisible(true);
-                self->hashBadgeLabel->setText(tr("⚠ Integridade falhou (SHA-256 diferente)!"));
-                self->hashBadgeLabel->setStyleSheet("QLabel { color: #a94442; font-weight: bold; font-size: 11px; }");
-                self->openLinkBtn->setVisible(true);
-                return;
-            }
-            self->renderVerifiedMedia(data, uri, contentType, expectedHash);
-        });
-    }).detach();
-}
-
 void NftsPage::updateNftDetailPanel()
 {
     int row = nftTable->currentRow();
     if (row < 0 || row >= static_cast<int>(m_nfts.size())) {
-        ++mediaLoadSeq;
         currentRenderedNftId.clear();
         currentRenderedUri.clear();
-        clearMediaPreview();
-        previewLabel->setText(m_nfts.empty() ? tr("Você ainda não possui NFTs.\nClique em \"Criar NFT\" para começar.") : tr("Selecione um NFT"));
-        hashBadgeLabel->setVisible(false);
+        previewWidget->clear(m_nfts.empty() ? tr("Você ainda não possui NFTs.\nClique em \"Criar NFT\" para começar.") : tr("Selecione um NFT"));
         detailNameLabel->clear();
         detailCreatorLabel->clear();
         detailCollectionLabel->clear();
@@ -981,7 +634,7 @@ void NftsPage::updateNftDetailPanel()
     if (currentRenderedNftId != n.nft_id || currentRenderedUri != n.uri) {
         currentRenderedNftId = n.nft_id;
         currentRenderedUri = n.uri;
-        loadMediaAsync(n.nft_id, n.uri, n.content_hash);
+        previewWidget->loadMedia(n.uri, n.content_hash);
     }
 
     const bool actionable = !n.pending && n.pending_action.isEmpty();
@@ -993,45 +646,6 @@ void NftsPage::updateNftDetailPanel()
     updateUriBtn->setEnabled(actionable && !n.listed);
     burnNftBtn->setEnabled(actionable && !n.listed);
     copyNftIdBtn->setEnabled(true);
-}
-
-void NftsPage::onPlayAudioClicked()
-{
-    if (currentAudioPath.isEmpty()) return;
-    if (audioPlaying) {
-        nftmedia::StopAudio();
-        audioTimer->stop();
-        audioPlaying = false;
-        playAudioBtn->setText(QString::fromUtf8("\u25B6"));
-        audioProgressBar->setValue(0);
-        return;
-    }
-    QString err;
-    if (!nftmedia::PlayAudioFile(currentAudioPath, err)) {
-        QMessageBox::warning(this, tr("Erro ao reproduzir áudio"), err);
-        return;
-    }
-    audioPlaying = true;
-    playAudioBtn->setText(QString::fromUtf8("\u25A0"));
-    audioTimer->start();
-}
-
-void NftsPage::onOpenLinkClicked()
-{
-    int row = nftTable->currentRow();
-    if (row < 0 || row >= static_cast<int>(m_nfts.size())) return;
-    const QString url = nftmedia::ResolveHttpUrl(m_nfts[row].uri);
-    if (!url.isEmpty()) {
-        QDesktopServices::openUrl(QUrl(url));
-    }
-}
-
-void NftsPage::onForceDownloadClicked()
-{
-    int row = nftTable->currentRow();
-    if (row < 0 || row >= static_cast<int>(m_nfts.size())) return;
-    const auto& n = m_nfts[row];
-    loadMediaAsync(n.nft_id, n.uri, n.content_hash, true);
 }
 
 void NftsPage::onCreateCollectionClicked()
@@ -1264,12 +878,12 @@ void NftsPage::onMintNftClicked(const QString& preselectedCollectionId)
         verifyStatus->setText(tr("Enviando arquivo para o Catbox... aguarde."));
         verifyStatus->setStyleSheet("QLabel { color: #2b6cb0; font-size: 11px; }");
 
-        GetGuiDispatcher();
+        nftpreview::EnsureUiDispatcher();
         QPointer<QDialog> dlgPtr(&dlg);
         std::thread([dlgPtr, path, localHash, &verifiedUri, &verifiedHash, catboxUrlEdit, hashEdit, verifyStatus, catboxBtn, sourceCombo, okBtn]() {
             QString uploadedUrl, err;
             bool ok = nftmedia::UploadToCatbox(path, uploadedUrl, err);
-            PostToGui([dlgPtr, ok, uploadedUrl, err, localHash, &verifiedUri, &verifiedHash, catboxUrlEdit, hashEdit, verifyStatus, catboxBtn, sourceCombo, okBtn]() {
+            nftpreview::PostToUi([dlgPtr, ok, uploadedUrl, err, localHash, &verifiedUri, &verifiedHash, catboxUrlEdit, hashEdit, verifyStatus, catboxBtn, sourceCombo, okBtn]() {
                 if (!dlgPtr) return;
                 catboxBtn->setEnabled(true);
                 sourceCombo->setEnabled(true);
@@ -1301,14 +915,14 @@ void NftsPage::onMintNftClicked(const QString& preselectedCollectionId)
         verifyStatus->setText(tr("Baixando arquivo do link para calcular SHA-256..."));
         verifyStatus->setStyleSheet("QLabel { color: #2b6cb0; font-size: 11px; }");
 
-        GetGuiDispatcher();
+        nftpreview::EnsureUiDispatcher();
         QPointer<QDialog> dlgPtr(&dlg);
         std::thread([dlgPtr, uri, &verifiedUri, &verifiedHash, hashEdit, verifyStatus, verifyBtn, sourceCombo, okBtn]() {
             QByteArray data;
             QString ct, err;
             bool ok = nftmedia::DownloadUrl(uri, data, ct, err);
             QString sha = ok ? nftmedia::ComputeSha256Hex(data) : QString();
-            PostToGui([dlgPtr, ok, uri, sha, err, &verifiedUri, &verifiedHash, hashEdit, verifyStatus, verifyBtn, sourceCombo, okBtn]() {
+            nftpreview::PostToUi([dlgPtr, ok, uri, sha, err, &verifiedUri, &verifiedHash, hashEdit, verifyStatus, verifyBtn, sourceCombo, okBtn]() {
                 if (!dlgPtr) return;
                 verifyBtn->setEnabled(true);
                 sourceCombo->setEnabled(true);
@@ -1459,12 +1073,12 @@ void NftsPage::onUpdateUriClicked()
         statusLbl->setText(tr("SHA-256 confirmado! Enviando para o Catbox..."));
         statusLbl->setStyleSheet("QLabel { color: #2b6cb0; font-size: 11px; }");
 
-        GetGuiDispatcher();
+        nftpreview::EnsureUiDispatcher();
         QPointer<QDialog> dlgPtr(&dlg);
         std::thread([dlgPtr, path, &internalUpdate, &verifiedNewUri, uriEdit, statusLbl, catboxBtn, verifyBtn, okBtn]() {
             QString uploadedUrl, err;
             bool ok = nftmedia::UploadToCatbox(path, uploadedUrl, err);
-            PostToGui([dlgPtr, ok, uploadedUrl, err, &internalUpdate, &verifiedNewUri, uriEdit, statusLbl, catboxBtn, verifyBtn, okBtn]() {
+            nftpreview::PostToUi([dlgPtr, ok, uploadedUrl, err, &internalUpdate, &verifiedNewUri, uriEdit, statusLbl, catboxBtn, verifyBtn, okBtn]() {
                 if (!dlgPtr) return;
                 catboxBtn->setEnabled(true);
                 verifyBtn->setEnabled(true);
@@ -1495,14 +1109,14 @@ void NftsPage::onUpdateUriClicked()
         statusLbl->setText(tr("Baixando e verificando SHA-256..."));
         statusLbl->setStyleSheet("QLabel { color: #2b6cb0; font-size: 11px; }");
 
-        GetGuiDispatcher();
+        nftpreview::EnsureUiDispatcher();
         QPointer<QDialog> dlgPtr(&dlg);
         std::thread([dlgPtr, newUri, expectedHash, &verifiedNewUri, statusLbl, catboxBtn, verifyBtn, okBtn]() {
             QByteArray data;
             QString ct, err;
             bool ok = nftmedia::DownloadUrl(newUri, data, ct, err);
             QString sha = ok ? nftmedia::ComputeSha256Hex(data) : QString();
-            PostToGui([dlgPtr, ok, newUri, sha, expectedHash, err, &verifiedNewUri, statusLbl, catboxBtn, verifyBtn, okBtn]() {
+            nftpreview::PostToUi([dlgPtr, ok, newUri, sha, expectedHash, err, &verifiedNewUri, statusLbl, catboxBtn, verifyBtn, okBtn]() {
                 if (!dlgPtr) return;
                 catboxBtn->setEnabled(true);
                 verifyBtn->setEnabled(true);
@@ -1855,4 +1469,16 @@ void NftsPage::onAcceptTradeOfferClicked()
     tradeAcceptBtn->setEnabled(false);
     QMessageBox::information(this, tr("Troca concluída"), tr("A troca atômica foi assinada e enviada para a rede!"));
     refreshAll();
+}
+
+void NftsPage::openTradeWith(const QString& counterparty)
+{
+    refreshAll();
+    if (tabs) {
+        tabs->setCurrentIndex(1);
+    }
+    if (tradeCounterpartyEdit && !counterparty.trimmed().isEmpty()) {
+        tradeCounterpartyEdit->setText(counterparty.trimmed());
+        onLoadCounterpartyNftsClicked();
+    }
 }

@@ -128,6 +128,21 @@ void TxList::List(std::vector<WalletTxRecord>& tx_records, const CWalletTx& wtx,
                     tx_record.address = strprintf("%u NFT(s)", static_cast<unsigned>(payload.trade_nft_ids.size()));
                     break;
                 }
+                case assets::AssetOpCode::PROFILE_SET_BIO: {
+                    tx_record.type = WalletTxRecord::Type::ProfileSetBio;
+                    if (wtx.tx->vout.size() >= 2) {
+                        std::string h;
+                        if (assets::g_assetdb && assets::g_assetdb->OwnerHasHandle(wtx.tx->vout[1].scriptPubKey, h) && !h.empty()) {
+                            tx_record.address = "@" + h;
+                        } else {
+                            CTxDestination dest;
+                            if (ExtractDestination(wtx.tx->vout[1].scriptPubKey, dest)) {
+                                tx_record.address = EncodeDestination(dest);
+                            }
+                        }
+                    }
+                    break;
+                }
                 default:
                     tx_record.type = WalletTxRecord::Type::Other;
                     break;

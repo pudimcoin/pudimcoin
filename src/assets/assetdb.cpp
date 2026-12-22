@@ -14,6 +14,7 @@ static constexpr char DB_OWNER = 'o';
 static constexpr char DB_COLLECTION = 'c';
 static constexpr char DB_NFT = 'a';
 static constexpr char DB_LISTING = 'm';
+static constexpr char DB_PROFILE = 'p';
 static constexpr char DB_UNDO = 'r';
 static constexpr char DB_BEST_HEIGHT = 'B';
 static constexpr char DB_HEIGHT_HASH = 'H';
@@ -32,12 +33,14 @@ private:
     std::map<uint256, std::pair<bool, CollectionRecord>> m_collections;
     std::map<uint256, std::pair<bool, NftRecord>> m_nfts;
     std::map<uint256, std::pair<bool, ListingRecord>> m_listings;
+    std::map<CScript, std::pair<bool, ProfileRecord>> m_profiles;
     std::map<COutPoint, std::pair<bool, OutPointAsset>> m_orig_outpoints;
     std::map<std::string, std::pair<bool, HandleRecord>> m_orig_handles;
     std::map<CScript, std::pair<bool, std::string>> m_orig_owners;
     std::map<uint256, std::pair<bool, CollectionRecord>> m_orig_collections;
     std::map<uint256, std::pair<bool, NftRecord>> m_orig_nfts;
     std::map<uint256, std::pair<bool, ListingRecord>> m_orig_listings;
+    std::map<CScript, std::pair<bool, ProfileRecord>> m_orig_profiles;
 
 public:
     explicit AssetOverlay(const CDBWrapper& db) : m_db(db) {}
@@ -162,6 +165,15 @@ public:
         }
     }
 
+    void SnapshotProfile(const CScript& owner_script)
+    {
+        if (m_orig_profiles.count(owner_script) == 0) {
+            ProfileRecord prev;
+            bool exists = m_db.Read(std::make_pair(DB_PROFILE, owner_script), prev);
+            m_orig_profiles[owner_script] = std::make_pair(exists, prev);
+        }
+    }
+
     void SetOutPoint(const COutPoint& outpoint, const OutPointAsset& asset)
     {
         SnapshotOutPoint(outpoint);
@@ -210,6 +222,18 @@ public:
         m_listings[nft_id] = std::make_pair(true, rec);
     }
 
+    void SetProfile(const CScript& owner_script, const ProfileRecord& rec)
+    {
+        SnapshotProfile(owner_script);
+        m_profiles[owner_script] = std::make_pair(true, rec);
+    }
+
+    void EraseProfile(const CScript& owner_script)
+    {
+        SnapshotProfile(owner_script);
+        m_profiles[owner_script] = std::make_pair(false, ProfileRecord());
+    }
+
     void WriteToBatch(CDBBatch& batch, const uint256& blockHash) const
     {
         for (const auto& kv : m_outpoints) {
@@ -254,9 +278,17 @@ public:
                 batch.Erase(std::make_pair(DB_LISTING, kv.first));
             }
         }
+        for (const auto& kv : m_profiles) {
+            if (kv.second.first) {
+                batch.Write(std::make_pair(DB_PROFILE, kv.first), kv.second.second);
+            } else {
+                batch.Erase(std::make_pair(DB_PROFILE, kv.first));
+            }
+        }
 
         if (!m_orig_outpoints.empty() || !m_orig_handles.empty() || !m_orig_owners.empty() ||
-            !m_orig_collections.empty() || !m_orig_nfts.empty() || !m_orig_listings.empty()) {
+            !m_orig_collections.empty() || !m_orig_nfts.empty() || !m_orig_listings.empty() ||
+            !m_orig_profiles.empty()) {
             BlockAssetUndo undo;
             undo.outpoints.reserve(m_orig_outpoints.size());
             for (const auto& kv : m_orig_outpoints) {
@@ -306,12 +338,20 @@ public:
                 entry.prev = kv.second.second;
                 undo.listings.push_back(std::move(entry));
             }
+            undo.profiles.reserve(m_orig_profiles.size());
+            for (const auto& kv : m_orig_profiles) {
+                ProfileUndoEntry entry;
+                entry.owner_script = kv.first;
+                entry.had_prev = kv.second.first;
+                entry.prev = kv.second.second;
+                undo.profiles.push_back(std::move(entry));
+            }
             batch.Write(std::make_pair(DB_UNDO, blockHash), undo);
         }
     }
 };
 
-bool ValidateAndApplyTx(const CTransaction& tx, int nHeight, AssetOverlay& overlay, std::string& strError)
+bool ValidateAndApplyTx(const CTransaction& tx, size_t tx_idx, int nHeight, AssetOverlay& overlay, std::string& strError, const CAssetDB::PrevScriptLookup& prev_script)
 {
     if (tx.IsCoinBase()) {
         return true;
@@ -1033,6 +1073,48 @@ bool ValidateAndApplyTx(const CTransaction& tx, int nHeight, AssetOverlay& overl
             return true;
         }
 
+        case AssetOpCode::PROFILE_SET_BIO: {
+            if (!spent_assets.empty()) {
+                strError = "bad-profile-set-bio: cannot spend existing asset UTXO";
+                return false;
+            }
+            if (tx.vout.size() < 2) {
+                strError = "bad-profile-set-bio: missing target address output";
+                return false;
+            }
+            if (tx.vout[1].nValue < ASSET_UTXO_VALUE || tx.vout[1].scriptPubKey.IsUnspendable()) {
+                strError = "bad-profile-set-bio: invalid target address output";
+                return false;
+            }
+
+            const CScript& owner_script = tx.vout[1].scriptPubKey;
+            if (prev_script) {
+                bool signed_by_owner = false;
+                for (size_t vin_idx = 0; vin_idx < tx.vin.size(); ++vin_idx) {
+                    CScript in_script;
+                    if (prev_script(tx_idx, vin_idx, in_script) && in_script == owner_script) {
+                        signed_by_owner = true;
+                        break;
+                    }
+                }
+                if (!signed_by_owner) {
+                    strError = "bad-profile-set-bio: transaction must spend at least one input owned by target address";
+                    return false;
+                }
+            }
+
+            if (payload.description.empty()) {
+                overlay.EraseProfile(owner_script);
+            } else {
+                ProfileRecord prof;
+                prof.owner_script = owner_script;
+                prof.bio = payload.description;
+                prof.updated_height = nHeight;
+                overlay.SetProfile(owner_script, prof);
+            }
+            return true;
+        }
+
         default:
             strError = "bad-asset-opcode: unsupported operation";
             return false;
@@ -1069,6 +1151,11 @@ bool CAssetDB::ReadNftLocked(const uint256& nft_id, NftRecord& out) const
 bool CAssetDB::ReadListingLocked(const uint256& nft_id, ListingRecord& out) const
 {
     return db.Read(std::make_pair(DB_LISTING, nft_id), out);
+}
+
+bool CAssetDB::ReadProfileLocked(const CScript& owner_script, ProfileRecord& out) const
+{
+    return db.Read(std::make_pair(DB_PROFILE, owner_script), out);
 }
 
 bool CAssetDB::IsAssetOutPoint(const COutPoint& outpoint) const
@@ -1273,19 +1360,51 @@ std::vector<ListingRecord> CAssetDB::ListListings(size_t count, size_t skip) con
     return result;
 }
 
-bool CAssetDB::CheckTransaction(const CTransaction& tx, std::string& strError) const
+bool CAssetDB::GetProfile(const CScript& owner_script, ProfileRecord& out) const
 {
     LOCK(cs_assets);
-    AssetOverlay overlay(db);
-    return ValidateAndApplyTx(tx, 0, overlay, strError);
+    return ReadProfileLocked(owner_script, out);
 }
 
-bool CAssetDB::ConnectBlock(const CBlock& block, const uint256& blockHash, int nHeight, bool fJustCheck, std::string& strError)
+std::vector<HandleRecord> CAssetDB::SearchHandles(const std::string& query, size_t count) const
+{
+    LOCK(cs_assets);
+    const std::string needle = NormalizeHandle(query);
+    std::vector<HandleRecord> result;
+    std::unique_ptr<CDBIterator> pcursor(db.NewIterator());
+    pcursor->Seek(std::make_pair(DB_HANDLE, std::string()));
+    while (pcursor->Valid()) {
+        std::pair<char, std::string> key;
+        if (!pcursor->GetKey(key) || key.first != DB_HANDLE) {
+            break;
+        }
+        HandleRecord rec;
+        if (pcursor->GetValue(rec) && rec.active) {
+            if (needle.empty() || rec.handle.find(needle) != std::string::npos) {
+                result.push_back(std::move(rec));
+                if (result.size() >= count) {
+                    break;
+                }
+            }
+        }
+        pcursor->Next();
+    }
+    return result;
+}
+
+bool CAssetDB::CheckTransaction(const CTransaction& tx, std::string& strError, const PrevScriptLookup& prev_script) const
 {
     LOCK(cs_assets);
     AssetOverlay overlay(db);
-    for (const auto& tx : block.vtx) {
-        if (!ValidateAndApplyTx(*tx, nHeight, overlay, strError)) {
+    return ValidateAndApplyTx(tx, 0, 0, overlay, strError, prev_script);
+}
+
+bool CAssetDB::ConnectBlock(const CBlock& block, const uint256& blockHash, int nHeight, bool fJustCheck, std::string& strError, const PrevScriptLookup& prev_script)
+{
+    LOCK(cs_assets);
+    AssetOverlay overlay(db);
+    for (size_t i = 0; i < block.vtx.size(); ++i) {
+        if (!ValidateAndApplyTx(*block.vtx[i], i, nHeight, overlay, strError, prev_script)) {
             return false;
         }
     }
@@ -1361,6 +1480,13 @@ bool CAssetDB::DisconnectBlock(const uint256& blockHash, std::string& strError)
                 batch.Write(std::make_pair(DB_LISTING, entry.nft_id), entry.prev);
             } else {
                 batch.Erase(std::make_pair(DB_LISTING, entry.nft_id));
+            }
+        }
+        for (const auto& entry : undo.profiles) {
+            if (entry.had_prev) {
+                batch.Write(std::make_pair(DB_PROFILE, entry.owner_script), entry.prev);
+            } else {
+                batch.Erase(std::make_pair(DB_PROFILE, entry.owner_script));
             }
         }
         batch.Erase(std::make_pair(DB_UNDO, blockHash));

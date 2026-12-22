@@ -10,22 +10,19 @@
 #include <vector>
 
 class ClientModel;
+class NftPreviewWidget;
 class PlatformStyle;
 class WalletModel;
 
 class QLabel;
 class QLineEdit;
 class QListWidget;
-class QMovie;
 class QPlainTextEdit;
-class QProgressBar;
 class QPushButton;
 class QResizeEvent;
 class QDoubleSpinBox;
-class QStackedWidget;
 class QTableWidget;
 class QTabWidget;
-class QTimer;
 
 class NftsPage : public QWidget
 {
@@ -40,6 +37,7 @@ public:
 
 public Q_SLOTS:
     void refreshAll();
+    void openTradeWith(const QString& counterparty);
 
 private Q_SLOTS:
     void onNftSelectionChanged();
@@ -54,9 +52,6 @@ private Q_SLOTS:
     void onCopyNftIdClicked();
     void onCopyCollectionIdClicked();
     void onMintInSelectedCollectionClicked();
-    void onPlayAudioClicked();
-    void onOpenLinkClicked();
-    void onForceDownloadClicked();
     void onLoadCounterpartyNftsClicked();
     void onCreateTradeOfferClicked();
     void onInspectTradeOfferClicked();
@@ -96,10 +91,6 @@ private:
 
     bool executeWalletRpc(const std::string& command, QString& outJson, QString& outError) const;
     void updateNftDetailPanel();
-    void clearMediaPreview();
-    void updatePreviewScaling();
-    void renderVerifiedMedia(const QByteArray& data, const QString& uri, const QString& contentType, const QString& expectedHash);
-    void loadMediaAsync(const QString& nftId, const QString& uri, const QString& expectedHash, bool allowLarge = false);
 
     const PlatformStyle* platformStyle{nullptr};
     ClientModel* clientModel{nullptr};
@@ -109,18 +100,7 @@ private:
     QTableWidget* nftTable{nullptr};
     QTableWidget* collectionTable{nullptr};
 
-    QStackedWidget* previewStack{nullptr};
-    QLabel* previewLabel{nullptr};
-    QWidget* audioPlayerWidget{nullptr};
-    QLabel* audioTimeLabel{nullptr};
-    QProgressBar* audioProgressBar{nullptr};
-    QTimer* audioTimer{nullptr};
-    QPixmap currentFullPixmap;
-    QMovie* activeMovie{nullptr};
-    QPushButton* playAudioBtn{nullptr};
-    QPushButton* forceDownloadBtn{nullptr};
-    QPushButton* openLinkBtn{nullptr};
-    QLabel* hashBadgeLabel{nullptr};
+    NftPreviewWidget* previewWidget{nullptr};
     QLabel* detailNameLabel{nullptr};
     QLabel* detailCreatorLabel{nullptr};
     QLabel* detailCollectionLabel{nullptr};
@@ -148,11 +128,8 @@ private:
     QPushButton* mintInColBtn{nullptr};
     QPushButton* copyColIdBtn{nullptr};
 
-    QString currentAudioPath;
-    bool audioPlaying{false};
     QString currentRenderedNftId;
     QString currentRenderedUri;
-    std::atomic<uint64_t> mediaLoadSeq{0};
 
     std::vector<NftItem> m_nfts;
     std::vector<CollectionItem> m_collections;

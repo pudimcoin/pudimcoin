@@ -74,6 +74,7 @@ public Q_SLOTS:
     void gotoHistoryPage();
     void gotoNftsPage();
     void gotoMarketplacePage();
+    void gotoProfilesPage();
     /** Switch to receive coins page */
     void gotoReceiveCoinsPage();
     /** Switch to send coins page */

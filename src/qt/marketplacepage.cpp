@@ -2,7 +2,7 @@
 
 #include <qt/clientmodel.h>
 #include <qt/guiutil.h>
-#include <qt/nftmedia.h>
+#include <qt/nftpreview.h>
 #include <qt/platformstyle.h>
 #include <qt/rpcconsole.h>
 #include <qt/transactiontablemodel.h>
@@ -10,138 +10,31 @@
 
 #include <univalue.h>
 
-#include <QApplication>
-#include <QBuffer>
 #include <QComboBox>
-#include <QCoreApplication>
-#include <QDesktopServices>
-#include <QDir>
-#include <QEvent>
-#include <QFile>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QMouseEvent>
-#include <QMovie>
 #include <QPointer>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QSplitter>
-#include <QStackedWidget>
-#include <QStandardPaths>
-#include <QStyle>
 #include <QTimer>
-#include <QUrl>
 #include <QVBoxLayout>
 
-#include <functional>
+#include <algorithm>
 #include <set>
-#include <thread>
 
 namespace {
-
-struct MarketGuiEvent : public QEvent {
-    static constexpr QEvent::Type kType = static_cast<QEvent::Type>(QEvent::User + 102);
-    std::function<void()> fn;
-    explicit MarketGuiEvent(std::function<void()> f) : QEvent(kType), fn(std::move(f)) {}
-};
-
-class MarketGuiDispatcher : public QObject {
-public:
-    explicit MarketGuiDispatcher(QObject* parent = nullptr) : QObject(parent) {}
-protected:
-    bool event(QEvent* e) override
-    {
-        if (e->type() == MarketGuiEvent::kType) {
-            auto* cb = static_cast<MarketGuiEvent*>(e);
-            if (cb->fn) cb->fn();
-            return true;
-        }
-        return QObject::event(e);
-    }
-};
-
-MarketGuiDispatcher* GetMarketDispatcher()
-{
-    static MarketGuiDispatcher* d = new MarketGuiDispatcher(QCoreApplication::instance());
-    return d;
-}
-
-void PostToMarketGui(std::function<void()> fn)
-{
-    QCoreApplication::postEvent(GetMarketDispatcher(), new MarketGuiEvent(std::move(fn)));
-}
-
-class ClickableCard : public QFrame {
-public:
-    explicit ClickableCard(std::function<void()> onClick, QWidget* parent = nullptr)
-        : QFrame(parent), m_onClick(std::move(onClick))
-    {
-        setCursor(Qt::PointingHandCursor);
-    }
-protected:
-    void mousePressEvent(QMouseEvent* e) override
-    {
-        if (e->button() == Qt::LeftButton && m_onClick) {
-            m_onClick();
-        }
-        QFrame::mousePressEvent(e);
-    }
-private:
-    std::function<void()> m_onClick;
-};
 
 std::string QuoteRpcArg(const QString& s)
 {
     UniValue v(UniValue::VSTR, s.toStdString());
     return v.write();
-}
-
-bool IsSafeHexHash(const QString& hashHex)
-{
-    if (hashHex.size() != 64) return false;
-    for (QChar c : hashHex) {
-        const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-        if (!ok) return false;
-    }
-    return true;
-}
-
-QString GetNftCacheDir()
-{
-    QString base = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    if (base.isEmpty()) base = QDir::tempPath();
-    QDir dir(base + "/pudimcoin_nft_cache");
-    if (!dir.exists()) dir.mkpath(".");
-    return dir.absolutePath();
-}
-
-QString FindCachedFileByHash(const QString& hashHex)
-{
-    if (!IsSafeHexHash(hashHex)) return QString();
-    QDir dir(GetNftCacheDir());
-    QStringList matches = dir.entryList({hashHex.toLower() + ".*"}, QDir::Files);
-    return matches.isEmpty() ? QString() : dir.absoluteFilePath(matches.first());
-}
-
-QString SaveCachedFile(const QString& hashHex, const QByteArray& data, const QString& ext)
-{
-    if (!IsSafeHexHash(hashHex)) return QString();
-    QString path = GetNftCacheDir() + "/" + hashHex.toLower() + ext;
-    QFile f(path);
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(data);
-        f.close();
-        return path;
-    }
-    return QString();
 }
 
 } // namespace
@@ -162,15 +55,23 @@ MarketplacePage::MarketplacePage(const PlatformStyle* _platformStyle, QWidget* p
 
     searchEdit = new QLineEdit(this);
     searchEdit->setPlaceholderText(tr("Buscar NFT, coleção ou @vendedor..."));
-    searchEdit->setMaximumWidth(230);
+    searchEdit->setMaximumWidth(220);
+
     filterCombo = new QComboBox(this);
     filterCombo->addItem(tr("Todos"), "all");
     filterCombo->addItem(tr("Públicos"), "public");
     filterCombo->addItem(tr("Privados"), "private");
+
+    sortCombo = new QComboBox(this);
+    sortCombo->addItem(tr("Ordenar: Padrão"), "default");
+    sortCombo->addItem(tr("Menor preço"), "price_asc");
+    sortCombo->addItem(tr("Maior preço"), "price_desc");
+
     QPushButton* refreshBtn = new QPushButton(tr("Atualizar"), this);
 
     headerLayout->addWidget(searchEdit);
     headerLayout->addWidget(filterCombo);
+    headerLayout->addWidget(sortCombo);
     headerLayout->addWidget(refreshBtn);
     mainLayout->addLayout(headerLayout);
 
@@ -197,96 +98,8 @@ MarketplacePage::MarketplacePage(const PlatformStyle* _platformStyle, QWidget* p
     detailLayout->setContentsMargins(12, 12, 12, 12);
     detailLayout->setSpacing(6);
 
-    previewStack = new QStackedWidget(detailFrame);
-    previewStack->setFixedHeight(210);
-    previewStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-
-    previewLabel = new QLabel(tr("Selecione um NFT"), previewStack);
-    previewLabel->setTextFormat(Qt::PlainText);
-    previewLabel->setAlignment(Qt::AlignCenter);
-    previewLabel->setWordWrap(true);
-    previewLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    previewLabel->setStyleSheet("QLabel { background-color: #e4e8ee; border: 1px solid #c9d1db; border-radius: 4px; color: #555; padding: 0px; }");
-    previewStack->addWidget(previewLabel);
-
-    audioPlayerWidget = new QWidget(previewStack);
-    audioPlayerWidget->setObjectName("marketAudioCard");
-    audioPlayerWidget->setStyleSheet("QWidget#marketAudioCard { background-color: #1f2630; border: 1px solid #354152; border-radius: 6px; }");
-    QVBoxLayout* audioLayout = new QVBoxLayout(audioPlayerWidget);
-    audioLayout->setContentsMargins(16, 18, 16, 18);
-    audioLayout->setSpacing(14);
-    audioLayout->addStretch();
-
-    playAudioBtn = new QPushButton(QString::fromUtf8("\u25B6"), audioPlayerWidget);
-    playAudioBtn->setFixedSize(64, 64);
-    playAudioBtn->setFocusPolicy(Qt::NoFocus);
-    playAudioBtn->setCursor(Qt::PointingHandCursor);
-    playAudioBtn->setStyleSheet("QPushButton { background-color: #3b82f6; color: white; border: none; outline: none; border-radius: 32px; font-size: 24px; font-weight: bold; } "
-                                "QPushButton:hover { background-color: #2563eb; } "
-                                "QPushButton:pressed { background-color: #1d4ed8; }");
-    QHBoxLayout* playRow = new QHBoxLayout();
-    playRow->addStretch();
-    playRow->addWidget(playAudioBtn);
-    playRow->addStretch();
-    audioLayout->addLayout(playRow);
-
-    audioProgressBar = new QProgressBar(audioPlayerWidget);
-    audioProgressBar->setRange(0, 1000);
-    audioProgressBar->setValue(0);
-    audioProgressBar->setTextVisible(false);
-    audioProgressBar->setFixedHeight(8);
-    audioProgressBar->setStyleSheet("QProgressBar { background-color: #374151; border: none; border-radius: 4px; } "
-                                    "QProgressBar::chunk { background-color: #3b82f6; border-radius: 4px; }");
-    audioLayout->addWidget(audioProgressBar);
-
-    audioTimeLabel = new QLabel("00:00 / 00:00", audioPlayerWidget);
-    audioTimeLabel->setTextFormat(Qt::PlainText);
-    audioTimeLabel->setAlignment(Qt::AlignCenter);
-    audioTimeLabel->setStyleSheet("QLabel { color: #cbd5e1; font-size: 11px; background: transparent; border: none; }");
-    audioLayout->addWidget(audioTimeLabel);
-    audioLayout->addStretch();
-
-    previewStack->addWidget(audioPlayerWidget);
-    previewStack->setCurrentIndex(0);
-    detailLayout->addWidget(previewStack);
-
-    audioTimer = new QTimer(this);
-    audioTimer->setInterval(250);
-    connect(audioTimer, &QTimer::timeout, this, [this]() {
-        int posMs = 0, lenMs = 0;
-        bool playing = false;
-        if (!nftmedia::GetAudioProgress(posMs, lenMs, playing)) return;
-        auto fmt = [](int ms) {
-            int secs = ms / 1000;
-            return QString("%1:%2").arg(secs / 60, 2, 10, QChar('0')).arg(secs % 60, 2, 10, QChar('0'));
-        };
-        if (lenMs > 0) {
-            audioProgressBar->setRange(0, lenMs);
-            audioProgressBar->setValue(posMs);
-            audioTimeLabel->setText(fmt(posMs) + " / " + fmt(lenMs));
-        }
-        if (!playing && audioPlaying) {
-            audioPlaying = false;
-            audioTimer->stop();
-            playAudioBtn->setText(QString::fromUtf8("\u25B6"));
-            audioProgressBar->setValue(0);
-        }
-    });
-
-    forceDownloadBtn = new QPushButton(tr("Baixar e carregar (> 200 MB)"), detailFrame);
-    forceDownloadBtn->setVisible(false);
-    detailLayout->addWidget(forceDownloadBtn);
-
-    openLinkBtn = new QPushButton(tr("Abrir / Baixar arquivo"), detailFrame);
-    openLinkBtn->setVisible(false);
-    detailLayout->addWidget(openLinkBtn);
-
-    hashBadgeLabel = new QLabel(detailFrame);
-    hashBadgeLabel->setTextFormat(Qt::PlainText);
-    hashBadgeLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    hashBadgeLabel->setWordWrap(true);
-    hashBadgeLabel->setVisible(false);
-    detailLayout->addWidget(hashBadgeLabel);
+    previewWidget = new NftPreviewWidget(210, detailFrame);
+    detailLayout->addWidget(previewWidget);
 
     detailNameLabel = new QLabel(detailFrame);
     detailNameLabel->setTextFormat(Qt::PlainText);
@@ -350,22 +163,19 @@ MarketplacePage::MarketplacePage(const PlatformStyle* _platformStyle, QWidget* p
 
     connect(splitter, &QSplitter::splitterMoved, this, [this](int, int) {
         relayoutGrid();
-        updateDetailScaling();
+        previewWidget->updateScaling();
     });
 
     connect(refreshBtn, &QPushButton::clicked, this, &MarketplacePage::refreshListings);
     connect(searchEdit, &QLineEdit::textChanged, this, &MarketplacePage::rebuildGrid);
     connect(filterCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &MarketplacePage::rebuildGrid);
+    connect(sortCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &MarketplacePage::rebuildGrid);
     connect(buyBtn, &QPushButton::clicked, this, &MarketplacePage::onBuyClicked);
-    connect(playAudioBtn, &QPushButton::clicked, this, &MarketplacePage::onPlayAudioClicked);
-    connect(forceDownloadBtn, &QPushButton::clicked, this, &MarketplacePage::onForceDownloadClicked);
-    connect(openLinkBtn, &QPushButton::clicked, this, &MarketplacePage::onOpenLinkClicked);
 }
 
 MarketplacePage::~MarketplacePage()
 {
-    nftmedia::StopAudio();
-    clearDetailPreview();
+    ++gridGenSeq;
 }
 
 void MarketplacePage::setClientModel(ClientModel* _clientModel)
@@ -413,51 +223,12 @@ bool MarketplacePage::executeWalletRpc(const std::string& command, QString& outJ
     return true;
 }
 
-void MarketplacePage::clearDetailPreview()
-{
-    nftmedia::StopAudio();
-    if (audioTimer) audioTimer->stop();
-    audioPlaying = false;
-    currentAudioPath.clear();
-    if (playAudioBtn) playAudioBtn->setText(QString::fromUtf8("\u25B6"));
-    if (audioProgressBar) audioProgressBar->setValue(0);
-    if (audioTimeLabel) audioTimeLabel->setText("00:00 / 00:00");
-    if (previewStack) previewStack->setCurrentIndex(0);
-    if (forceDownloadBtn) forceDownloadBtn->setVisible(false);
-    if (openLinkBtn) openLinkBtn->setVisible(false);
-    currentFullPixmap = QPixmap();
-    if (activeMovie) {
-        activeMovie->stop();
-        previewLabel->setMovie(nullptr);
-        delete activeMovie;
-        activeMovie = nullptr;
-    }
-    previewLabel->setPixmap(QPixmap());
-}
-
-void MarketplacePage::updateDetailScaling()
-{
-    QSize box = previewLabel->contentsRect().size();
-    if (box.width() < 20 || box.height() < 20) return;
-
-    if (!currentFullPixmap.isNull()) {
-        previewLabel->setPixmap(currentFullPixmap.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    } else if (activeMovie && activeMovie->isValid()) {
-        QSize orig = activeMovie->frameRect().size();
-        if (orig.isValid() && !orig.isEmpty()) {
-            activeMovie->setScaledSize(orig.scaled(box, Qt::KeepAspectRatio));
-        } else {
-            activeMovie->setScaledSize(box);
-        }
-    }
-}
-
 void MarketplacePage::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
     QTimer::singleShot(0, this, [this]() {
         relayoutGrid();
-        updateDetailScaling();
+        previewWidget->updateScaling();
     });
 }
 
@@ -465,22 +236,19 @@ void MarketplacePage::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
     relayoutGrid();
-    updateDetailScaling();
+    previewWidget->updateScaling();
 }
 
 void MarketplacePage::relayoutGrid()
 {
-    if (m_cardWidgets.empty() || !gridScroll || !gridLayout) return;
-    int availW = gridScroll->viewport()->width();
-    if (availW < 180) availW = 540;
+    if (m_cardWidgets.empty()) return;
+    const int availW = gridScroll->viewport()->width();
+    if (availW < 180) return;
     const int cardStep = 172 + gridLayout->horizontalSpacing();
     const int cols = std::max(1, (availW - 8) / cardStep);
     if (cols == currentGridCols) return;
     currentGridCols = cols;
-
-    for (QWidget* card : m_cardWidgets) {
-        gridLayout->removeWidget(card);
-    }
+    while (gridLayout->takeAt(0) != nullptr) {}
     for (int pos = 0; pos < static_cast<int>(m_cardWidgets.size()); ++pos) {
         gridLayout->addWidget(m_cardWidgets[pos], pos / cols, pos % cols);
     }
@@ -490,22 +258,22 @@ void MarketplacePage::refreshListings()
 {
     if (!walletModel) return;
 
-    QString myNftsJson, myNftsErr;
     std::set<QString> myNftIds;
-    if (executeWalletRpc("listmynfts", myNftsJson, myNftsErr)) {
-        UniValue myArr;
-        if (myArr.read(myNftsJson.toStdString()) && myArr.isArray()) {
-            for (size_t i = 0; i < myArr.size(); ++i) {
-                myNftIds.insert(QString::fromStdString(find_value(myArr[i], "nft_id").get_str()));
+    QString myJson, myErr;
+    if (executeWalletRpc("listmynfts", myJson, myErr)) {
+        UniValue marr;
+        if (marr.read(myJson.toStdString()) && marr.isArray()) {
+            for (size_t i = 0; i < marr.size(); ++i) {
+                myNftIds.insert(QString::fromStdString(find_value(marr[i], "nft_id").get_str()));
             }
         }
     }
 
-    QString mktJson, mktErr;
+    QString outJson, outErr;
     m_listings.clear();
-    if (executeWalletRpc("listlistings 200 0", mktJson, mktErr)) {
+    if (executeWalletRpc("listlistings 200 0", outJson, outErr)) {
         UniValue arr;
-        if (arr.read(mktJson.toStdString()) && arr.isArray()) {
+        if (arr.read(outJson.toStdString()) && arr.isArray()) {
             for (size_t i = 0; i < arr.size(); ++i) {
                 const UniValue& obj = arr[i];
                 ListingItem li;
@@ -539,78 +307,6 @@ void MarketplacePage::refreshListings()
     rebuildGrid();
 }
 
-void MarketplacePage::loadCardThumbAsync(const QString& nftId, const QString& uri, const QString& expectedHash, QLabel* thumbLabel, uint64_t gridGen)
-{
-    auto applyThumb = [](QLabel* lbl, const QByteArray& data, const QString& u, const QString& ct) {
-        const nftmedia::MediaKind kind = nftmedia::DetectMediaKind(data, u, ct);
-        if (kind == nftmedia::MediaKind::Image || kind == nftmedia::MediaKind::Gif) {
-            QByteArray copy = data;
-            QBuffer buf(&copy);
-            buf.open(QIODevice::ReadOnly);
-            QImageReader reader(&buf);
-            QSize sz = reader.size();
-            if (!sz.isValid() || (sz.width() <= 4096 && sz.height() <= 4096 && static_cast<int64_t>(sz.width()) * sz.height() <= 16777216)) {
-                QPixmap pix;
-                if (pix.loadFromData(data) && !pix.isNull()) {
-                    lbl->setText("");
-                    lbl->setPixmap(pix.scaled(lbl->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-                    return;
-                }
-            }
-        }
-        if (kind == nftmedia::MediaKind::Audio) {
-            lbl->setPixmap(QPixmap());
-            lbl->setStyleSheet("QLabel { background-color: #1f2630; color: #3b82f6; border-radius: 4px; font-size: 32px; font-weight: bold; }");
-            lbl->setText(QString::fromUtf8("\u25B6"));
-            return;
-        }
-        lbl->setText("");
-        lbl->setPixmap(QApplication::style()->standardIcon(QStyle::SP_FileIcon).pixmap(56, 56));
-    };
-
-    QString cached = FindCachedFileByHash(expectedHash);
-    if (!cached.isEmpty()) {
-        QFile f(cached);
-        if (f.open(QIODevice::ReadOnly)) {
-            QByteArray d = f.readAll();
-            f.close();
-            if (nftmedia::ComputeSha256Hex(d).compare(expectedHash, Qt::CaseInsensitive) == 0) {
-                applyThumb(thumbLabel, d, uri, QString());
-                return;
-            }
-        }
-    }
-
-    GetMarketDispatcher();
-    QPointer<MarketplacePage> self(this);
-    QPointer<QLabel> lblPtr(thumbLabel);
-    std::thread([self, lblPtr, gridGen, uri, expectedHash, applyThumb]() {
-        QByteArray data;
-        QString ct, err;
-        bool tooLarge = false;
-        bool ok = nftmedia::DownloadUrl(uri, data, ct, err, nftmedia::AUTO_DOWNLOAD_MAX_BYTES, &tooLarge);
-        if (ok && nftmedia::ComputeSha256Hex(data).compare(expectedHash, Qt::CaseInsensitive) == 0) {
-            const nftmedia::MediaKind kind = nftmedia::DetectMediaKind(data, uri, ct);
-            if (kind != nftmedia::MediaKind::Other) {
-                SaveCachedFile(expectedHash, data, nftmedia::SuggestedExtension(data, uri, kind));
-            }
-        } else {
-            ok = false;
-        }
-        PostToMarketGui([self, lblPtr, gridGen, ok, data, uri, ct, tooLarge, applyThumb]() {
-            if (!self || !lblPtr || self->gridGenSeq.load() != gridGen) return;
-            if (!ok) {
-                lblPtr->setText(tooLarge ? tr("> 200 MB") : "");
-                if (!tooLarge) {
-                    lblPtr->setPixmap(QApplication::style()->standardIcon(QStyle::SP_FileIcon).pixmap(48, 48));
-                }
-                return;
-            }
-            applyThumb(lblPtr.data(), data, uri, ct);
-        });
-    }).detach();
-}
-
 void MarketplacePage::rebuildGrid()
 {
     const uint64_t gen = ++gridGenSeq;
@@ -623,6 +319,7 @@ void MarketplacePage::rebuildGrid()
 
     const QString query = searchEdit->text().trimmed().toLower();
     const QString mode = filterCombo->currentData().toString();
+    const QString sortMode = sortCombo->currentData().toString();
 
     for (int i = 0; i < static_cast<int>(m_listings.size()); ++i) {
         const auto& l = m_listings[i];
@@ -636,6 +333,16 @@ void MarketplacePage::rebuildGrid()
             if (!match) continue;
         }
         m_filteredIndices.push_back(i);
+    }
+
+    if (sortMode == "price_asc") {
+        std::stable_sort(m_filteredIndices.begin(), m_filteredIndices.end(), [this](int a, int b) {
+            return m_listings[a].price < m_listings[b].price;
+        });
+    } else if (sortMode == "price_desc") {
+        std::stable_sort(m_filteredIndices.begin(), m_filteredIndices.end(), [this](int a, int b) {
+            return m_listings[a].price > m_listings[b].price;
+        });
     }
 
     if (m_filteredIndices.empty()) {
@@ -659,45 +366,18 @@ void MarketplacePage::rebuildGrid()
             restoreIdx = pos;
         }
 
-        ClickableCard* card = new ClickableCard([this, pos]() { selectListing(pos); }, gridContainer);
-        card->setFixedSize(172, 220);
-        card->setObjectName("mktCard");
-        card->setStyleSheet("QFrame#mktCard { background-color: #ffffff; border: 1px solid #d5dce4; border-radius: 6px; } "
-                            "QFrame#mktCard:hover { border: 1px solid #3b82f6; }");
-
-        QVBoxLayout* cl = new QVBoxLayout(card);
-        cl->setContentsMargins(6, 6, 6, 6);
-        cl->setSpacing(4);
-
-        QLabel* thumb = new QLabel(card);
-        thumb->setFixedSize(158, 138);
-        thumb->setAlignment(Qt::AlignCenter);
-        thumb->setTextFormat(Qt::PlainText);
-        thumb->setStyleSheet("QLabel { background-color: #e4e8ee; border-radius: 4px; color: #666; }");
-        thumb->setText("...");
-        cl->addWidget(thumb);
-
-        QLabel* titleLbl = new QLabel(l.name, card);
-        titleLbl->setTextFormat(Qt::PlainText);
-        titleLbl->setStyleSheet("QLabel { font-weight: bold; font-size: 12px; color: #111; border: none; background: transparent; }");
-        cl->addWidget(titleLbl);
-
+        NftCardWidget* card = new NftCardWidget([this, pos]() { selectListing(pos); }, gridContainer);
         QString priceText = QString::number(l.price, 'f', 2) + " PUDIM";
         if (l.restricted) priceText += tr(" • Privado");
-        QLabel* priceLbl = new QLabel(priceText, card);
-        priceLbl->setTextFormat(Qt::PlainText);
-        priceLbl->setStyleSheet("QLabel { color: #1d4ed8; font-weight: bold; font-size: 11px; border: none; background: transparent; }");
-        cl->addWidget(priceLbl);
-
-        QString sellerTxt = l.seller_handle.isEmpty() ? l.seller_address.left(14) + "..." : l.seller_handle;
-        QLabel* sellerLbl = new QLabel(sellerTxt, card);
-        sellerLbl->setTextFormat(Qt::PlainText);
-        sellerLbl->setStyleSheet("QLabel { color: #666; font-size: 10px; border: none; background: transparent; }");
-        cl->addWidget(sellerLbl);
+        const QString sellerTxt = l.seller_handle.isEmpty() ? l.seller_address.left(14) + "..." : l.seller_handle;
+        card->setContent(l.name, priceText, sellerTxt, "#1d4ed8");
 
         gridLayout->addWidget(card, pos / cols, pos % cols);
         m_cardWidgets.push_back(card);
-        loadCardThumbAsync(l.nft_id, l.uri, l.content_hash, thumb, gen);
+        QPointer<MarketplacePage> self(this);
+        nftpreview::LoadThumbnailAsync(this, card->thumbnailLabel(), l.uri, l.content_hash, [self, gen]() {
+            return self && self->gridGenSeq.load() == gen;
+        });
     }
 
     selectListing(restoreIdx);
@@ -710,21 +390,13 @@ void MarketplacePage::selectListing(int filteredPos)
 {
     selectedIndex = filteredPos;
     for (int i = 0; i < static_cast<int>(m_cardWidgets.size()); ++i) {
-        if (i == filteredPos) {
-            m_cardWidgets[i]->setStyleSheet("QFrame#mktCard { background-color: #eff6ff; border: 2px solid #2563eb; border-radius: 6px; }");
-        } else {
-            m_cardWidgets[i]->setStyleSheet("QFrame#mktCard { background-color: #ffffff; border: 1px solid #d5dce4; border-radius: 6px; } "
-                                            "QFrame#mktCard:hover { border: 1px solid #3b82f6; }");
-        }
+        m_cardWidgets[i]->setSelected(i == filteredPos);
     }
 
     if (filteredPos < 0 || filteredPos >= static_cast<int>(m_filteredIndices.size())) {
-        ++detailLoadSeq;
         selectedNftId.clear();
         currentRenderedNftId.clear();
-        clearDetailPreview();
-        previewLabel->setText(tr("Selecione um NFT"));
-        hashBadgeLabel->setVisible(false);
+        previewWidget->clear(tr("Selecione um NFT"));
         detailNameLabel->clear();
         detailPriceLabel->clear();
         detailSellerLabel->clear();
@@ -751,135 +423,8 @@ void MarketplacePage::selectListing(int filteredPos)
 
     if (currentRenderedNftId != l.nft_id) {
         currentRenderedNftId = l.nft_id;
-        loadDetailMediaAsync(l.nft_id, l.uri, l.content_hash, false);
+        previewWidget->loadMedia(l.uri, l.content_hash, false);
     }
-}
-
-void MarketplacePage::renderVerifiedDetail(const QByteArray& data, const QString& uri, const QString& contentType, const QString& expectedHash)
-{
-    clearDetailPreview();
-    const nftmedia::MediaKind kind = nftmedia::DetectMediaKind(data, uri, contentType);
-    const QString ext = nftmedia::SuggestedExtension(data, uri, kind);
-    const QString cachedPath = (kind != nftmedia::MediaKind::Other) ? SaveCachedFile(expectedHash, data, ext) : QString();
-
-    hashBadgeLabel->setVisible(true);
-    hashBadgeLabel->setText(tr("✔ Integridade verificada (SHA-256)"));
-    hashBadgeLabel->setStyleSheet("QLabel { color: #2e7d32; font-weight: bold; font-size: 11px; }");
-
-    if (kind == nftmedia::MediaKind::Image || kind == nftmedia::MediaKind::Gif) {
-        QByteArray copy = data;
-        QBuffer buf(&copy);
-        buf.open(QIODevice::ReadOnly);
-        QImageReader reader(&buf);
-        QSize imgSize = reader.size();
-        if (imgSize.isValid() && (imgSize.width() > 4096 || imgSize.height() > 4096 ||
-            static_cast<int64_t>(imgSize.width()) * imgSize.height() > 16777216)) {
-            previewStack->setCurrentIndex(0);
-            previewLabel->setText(tr("⚠ Imagem muito grande (%1x%2).").arg(imgSize.width()).arg(imgSize.height()));
-            openLinkBtn->setVisible(true);
-            return;
-        }
-    }
-
-    if (kind == nftmedia::MediaKind::Gif && !cachedPath.isEmpty()) {
-        activeMovie = new QMovie(cachedPath, QByteArray(), this);
-        if (activeMovie->isValid()) {
-            previewStack->setCurrentIndex(0);
-            previewLabel->setText("");
-            previewLabel->setMovie(activeMovie);
-            activeMovie->jumpToFrame(0);
-            updateDetailScaling();
-            activeMovie->start();
-            openLinkBtn->setVisible(true);
-            return;
-        }
-        delete activeMovie;
-        activeMovie = nullptr;
-    }
-
-    if (kind == nftmedia::MediaKind::Image || kind == nftmedia::MediaKind::Gif) {
-        QPixmap pix;
-        if (pix.loadFromData(data) && !pix.isNull()) {
-            previewStack->setCurrentIndex(0);
-            currentFullPixmap = std::move(pix);
-            previewLabel->setText("");
-            updateDetailScaling();
-            openLinkBtn->setVisible(true);
-            return;
-        }
-    }
-
-    if (kind == nftmedia::MediaKind::Audio && !cachedPath.isEmpty()) {
-        currentAudioPath = cachedPath;
-        audioProgressBar->setValue(0);
-        audioTimeLabel->setText("00:00 / 00:00");
-        previewStack->setCurrentIndex(1);
-        openLinkBtn->setVisible(true);
-        return;
-    }
-
-    previewStack->setCurrentIndex(0);
-    previewLabel->setText("");
-    previewLabel->setPixmap(QApplication::style()->standardIcon(QStyle::SP_FileIcon).pixmap(96, 96));
-    openLinkBtn->setVisible(true);
-}
-
-void MarketplacePage::loadDetailMediaAsync(const QString& nftId, const QString& uri, const QString& expectedHash, bool allowLarge)
-{
-    const uint64_t seq = ++detailLoadSeq;
-    clearDetailPreview();
-
-    QString cached = FindCachedFileByHash(expectedHash);
-    if (!cached.isEmpty()) {
-        QFile f(cached);
-        if (f.open(QIODevice::ReadOnly)) {
-            QByteArray d = f.readAll();
-            f.close();
-            if (nftmedia::ComputeSha256Hex(d).compare(expectedHash, Qt::CaseInsensitive) == 0) {
-                renderVerifiedDetail(d, uri, QString(), expectedHash);
-                return;
-            }
-        }
-    }
-
-    previewLabel->setText(allowLarge ? tr("Baixando arquivo grande...") : tr("Carregando prévia..."));
-    hashBadgeLabel->setVisible(false);
-    openLinkBtn->setVisible(true);
-
-    GetMarketDispatcher();
-    QPointer<MarketplacePage> self(this);
-    const qint64 maxBytes = allowLarge ? 0 : nftmedia::AUTO_DOWNLOAD_MAX_BYTES;
-    std::thread([self, seq, nftId, uri, expectedHash, maxBytes]() {
-        QByteArray data;
-        QString ct, err;
-        bool tooLarge = false;
-        qint64 contentLen = -1;
-        bool ok = nftmedia::DownloadUrl(uri, data, ct, err, maxBytes, &tooLarge, &contentLen);
-        PostToMarketGui([self, seq, uri, expectedHash, ok, data, ct, err, tooLarge, contentLen]() {
-            if (!self || self->detailLoadSeq.load() != seq) return;
-            if (!ok) {
-                self->clearDetailPreview();
-                if (tooLarge) {
-                    QString sz = contentLen > 0 ? QString::number(static_cast<double>(contentLen) / (1024.0 * 1024.0), 'f', 1) + " MB" : tr("mais de 200 MB");
-                    self->previewLabel->setText(tr("⚠ Arquivo grande (%1).\nClique abaixo para baixar.").arg(sz));
-                    self->forceDownloadBtn->setText(tr("Baixar e carregar (%1)").arg(sz));
-                    self->forceDownloadBtn->setVisible(true);
-                    self->openLinkBtn->setVisible(true);
-                    return;
-                }
-                self->previewLabel->setText(tr("⚠ Link indisponível."));
-                self->openLinkBtn->setVisible(true);
-                return;
-            }
-            if (nftmedia::ComputeSha256Hex(data).compare(expectedHash, Qt::CaseInsensitive) != 0) {
-                self->clearDetailPreview();
-                self->previewLabel->setText(tr("⚠ Arquivo bloqueado: SHA-256 diferente do registrado."));
-                self->openLinkBtn->setVisible(true);
-                return;
-            }
-            self->renderVerifiedDetail(data, uri, ct, expectedHash);
-        });
-    }).detach();
 }
 
 void MarketplacePage::onBuyClicked()
@@ -921,39 +466,4 @@ void MarketplacePage::onBuyClicked()
     }
     QMessageBox::information(this, tr("Compra enviada"), tr("A compra do NFT \"%1\" foi enviada para a rede!").arg(l.name));
     refreshListings();
-}
-
-void MarketplacePage::onPlayAudioClicked()
-{
-    if (currentAudioPath.isEmpty()) return;
-    if (audioPlaying) {
-        nftmedia::StopAudio();
-        audioTimer->stop();
-        audioPlaying = false;
-        playAudioBtn->setText(QString::fromUtf8("\u25B6"));
-        audioProgressBar->setValue(0);
-        return;
-    }
-    QString err;
-    if (!nftmedia::PlayAudioFile(currentAudioPath, err)) {
-        QMessageBox::warning(this, tr("Erro ao reproduzir áudio"), err);
-        return;
-    }
-    audioPlaying = true;
-    playAudioBtn->setText(QString::fromUtf8("\u25A0"));
-    audioTimer->start();
-}
-
-void MarketplacePage::onOpenLinkClicked()
-{
-    if (selectedIndex < 0 || selectedIndex >= static_cast<int>(m_filteredIndices.size())) return;
-    const QString url = nftmedia::ResolveHttpUrl(m_listings[m_filteredIndices[selectedIndex]].uri);
-    if (!url.isEmpty()) QDesktopServices::openUrl(QUrl(url));
-}
-
-void MarketplacePage::onForceDownloadClicked()
-{
-    if (selectedIndex < 0 || selectedIndex >= static_cast<int>(m_filteredIndices.size())) return;
-    const auto& l = m_listings[m_filteredIndices[selectedIndex]];
-    loadDetailMediaAsync(l.nft_id, l.uri, l.content_hash, true);
 }

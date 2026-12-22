@@ -91,6 +91,12 @@ bool WalletFrame::addWallet(WalletModel *walletModel)
     connect(walletView, &WalletView::outOfSyncWarningClicked, this, &WalletFrame::outOfSyncWarningClicked);
     connect(walletView, &WalletView::transactionClicked, gui, &BitcoinGUI::gotoHistoryPage);
     connect(walletView, &WalletView::coinsSent, gui, &BitcoinGUI::gotoHistoryPage);
+    connect(walletView, &WalletView::sendCoinsRequested, gui, &BitcoinGUI::gotoSendCoinsPage);
+    connect(walletView, &WalletView::openMarketplaceRequested, gui, &BitcoinGUI::gotoMarketplacePage);
+    connect(walletView, &WalletView::tradeRequested, [this, walletView](const QString& counterparty) {
+        gui->gotoNftsPage();
+        walletView->gotoTradeWith(counterparty);
+    });
     connect(walletView, &WalletView::message, [this](const QString& title, const QString& message, unsigned int style) {
         gui->message(title, message, style);
     });
@@ -187,6 +193,13 @@ void WalletFrame::gotoMarketplacePage()
     QMap<WalletModel*, WalletView*>::const_iterator i;
     for (i = mapWalletViews.constBegin(); i != mapWalletViews.constEnd(); ++i)
         i.value()->gotoMarketplacePage();
+}
+
+void WalletFrame::gotoProfilesPage()
+{
+    QMap<WalletModel*, WalletView*>::const_iterator i;
+    for (i = mapWalletViews.constBegin(); i != mapWalletViews.constEnd(); ++i)
+        i.value()->gotoProfilesPage();
 }
 
 void WalletFrame::gotoReceiveCoinsPage()

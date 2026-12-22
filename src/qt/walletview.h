@@ -14,6 +14,7 @@ class MarketplacePage;
 class NftsPage;
 class OverviewPage;
 class PlatformStyle;
+class ProfilesPage;
 class ReceiveCoinsDialog;
 class SendCoinsDialog;
 class SendCoinsRecipient;
@@ -63,6 +64,7 @@ private:
     QWidget *transactionsPage;
     NftsPage *nftsPage;
     MarketplacePage *marketplacePage;
+    ProfilesPage *profilesPage;
     ReceiveCoinsDialog *receiveCoinsPage;
     SendCoinsDialog *sendCoinsPage;
     AddressBookPage *usedSendingAddressesPage;
@@ -80,6 +82,8 @@ public Q_SLOTS:
     void gotoHistoryPage();
     void gotoNftsPage();
     void gotoMarketplacePage();
+    void gotoProfilesPage();
+    void gotoTradeWith(const QString& counterparty);
     /** Switch to receive coins page */
     void gotoReceiveCoinsPage();
     /** Switch to send coins page */
@@ -124,6 +128,9 @@ Q_SIGNALS:
     void setPrivacy(bool privacy);
     void transactionClicked();
     void coinsSent();
+    void sendCoinsRequested(const QString& addr);
+    void tradeRequested(const QString& counterparty);
+    void openMarketplaceRequested();
     /**  Fired when a message should be reported to the user */
     void message(const QString &title, const QString &message, unsigned int style);
     /** Encryption status of wallet changed */

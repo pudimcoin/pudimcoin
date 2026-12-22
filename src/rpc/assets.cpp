@@ -411,6 +411,170 @@ static RPCHelpMan listlistings()
     };
 }
 
+static RPCHelpMan getprofile()
+{
+    return RPCHelpMan{"getprofile",
+        "\nQuery a Pudimcoin user profile by @handle or address, including bio, owned NFTs, and collections.\n",
+        {
+            {"query", RPCArg::Type::STR, RPCArg::Optional::NO, "The user's @handle or Pudimcoin address."},
+        },
+        RPCResult{RPCResult::Type::OBJ, "", "", {{RPCResult::Type::ELISION, "", ""}}},
+        RPCExamples{HelpExampleCli("getprofile", "\"@alice\"")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            const std::string query = request.params[0].get_str();
+            if (query.empty()) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Query cannot be empty");
+            }
+
+            CScript owner_script;
+            std::string address;
+            std::string handle;
+            bool has_handle = false;
+
+            if (query[0] == '@') {
+                assets::HandleRecord hrec;
+                if (!assets::g_assetdb->GetHandle(query, hrec)) {
+                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Handle not found: " + query);
+                }
+                owner_script = hrec.owner_script;
+                address = ScriptToAddressString(owner_script);
+                handle = hrec.handle;
+                has_handle = true;
+            } else {
+                CTxDestination dest = DecodeDestination(query);
+                if (IsValidDestination(dest)) {
+                    owner_script = GetScriptForDestination(dest);
+                    address = EncodeDestination(dest);
+                    if (assets::g_assetdb->OwnerHasHandle(owner_script, handle) && !handle.empty()) {
+                        has_handle = true;
+                    }
+                } else {
+                    assets::HandleRecord hrec;
+                    if (!assets::g_assetdb->GetHandle(query, hrec)) {
+                        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "User not found (invalid address or unknown handle): " + query);
+                    }
+                    owner_script = hrec.owner_script;
+                    address = ScriptToAddressString(owner_script);
+                    handle = hrec.handle;
+                    has_handle = true;
+                }
+            }
+
+            std::string bio;
+            int32_t bio_updated_height = 0;
+            assets::ProfileRecord prof;
+            if (assets::g_assetdb->GetProfile(owner_script, prof)) {
+                bio = prof.bio;
+                bio_updated_height = prof.updated_height;
+            }
+
+            UniValue nfts(UniValue::VARR);
+            for (const auto& rec : assets::g_assetdb->ListNfts(10000, 0)) {
+                if (rec.owner_script != owner_script) continue;
+                UniValue item = NftRecordToJSON(rec);
+                if (!rec.collection_id.IsNull()) {
+                    assets::CollectionRecord col;
+                    if (assets::g_assetdb->GetCollection(rec.collection_id, col)) {
+                        item.pushKV("collection_name", col.name);
+                    }
+                }
+                assets::ListingRecord lst;
+                if (assets::g_assetdb->GetListing(rec.nft_id, lst)) {
+                    item.pushKV("listing_price", ValueFromAmount(lst.price));
+                    item.pushKV("listing_restricted", !lst.allowed_buyers.empty());
+                }
+                nfts.push_back(std::move(item));
+            }
+
+            UniValue collections(UniValue::VARR);
+            for (const auto& col : assets::g_assetdb->ListCollections(10000, 0)) {
+                if (col.creator_script != owner_script) continue;
+                collections.push_back(CollectionRecordToJSON(col));
+            }
+
+            UniValue res(UniValue::VOBJ);
+            res.pushKV("address", address);
+            res.pushKV("handle", has_handle ? "@" + handle : "");
+            res.pushKV("has_handle", has_handle);
+            res.pushKV("bio", bio);
+            res.pushKV("bio_updated_height", bio_updated_height);
+            res.pushKV("nft_count", static_cast<int64_t>(nfts.size()));
+            res.pushKV("nfts", std::move(nfts));
+            res.pushKV("collections", std::move(collections));
+            return res;
+        },
+    };
+}
+
+static RPCHelpMan searchusers()
+{
+    return RPCHelpMan{"searchusers",
+        "\nSearch Pudimcoin users by @handle substring or exact address.\n",
+        {
+            {"query", RPCArg::Type::STR, /* default */ "\"\"", "Optional handle substring or Pudimcoin address."},
+            {"count", RPCArg::Type::NUM, /* default */ "30", "Maximum number of results to return."},
+        },
+        RPCResult{RPCResult::Type::ARR, "", "", {{RPCResult::Type::ELISION, "", ""}}},
+        RPCExamples{HelpExampleCli("searchusers", "\"ali\" 20")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            const std::string query = request.params[0].isNull() ? "" : request.params[0].get_str();
+            const int64_t count = request.params[1].isNull() ? 30 : request.params[1].get_int64();
+            if (count < 0) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Negative count");
+            }
+
+            const auto all_nfts = assets::g_assetdb->ListNfts(10000, 0);
+            std::map<CScript, int64_t> nft_counts;
+            for (const auto& nft : all_nfts) {
+                nft_counts[nft.owner_script]++;
+            }
+
+            UniValue arr(UniValue::VARR);
+            if (!query.empty() && query[0] != '@') {
+                CTxDestination dest = DecodeDestination(query);
+                if (IsValidDestination(dest)) {
+                    const CScript script = GetScriptForDestination(dest);
+                    std::string h;
+                    const bool has_h = assets::g_assetdb->OwnerHasHandle(script, h) && !h.empty();
+                    std::string bio;
+                    assets::ProfileRecord prof;
+                    if (assets::g_assetdb->GetProfile(script, prof)) bio = prof.bio;
+                    UniValue obj(UniValue::VOBJ);
+                    obj.pushKV("handle", has_h ? "@" + h : "");
+                    obj.pushKV("address", EncodeDestination(dest));
+                    obj.pushKV("bio", bio);
+                    obj.pushKV("nft_count", nft_counts[script]);
+                    arr.push_back(std::move(obj));
+                    return arr;
+                }
+            }
+
+            for (const auto& rec : assets::g_assetdb->SearchHandles(query, static_cast<size_t>(count))) {
+                std::string bio;
+                assets::ProfileRecord prof;
+                if (assets::g_assetdb->GetProfile(rec.owner_script, prof)) {
+                    bio = prof.bio;
+                }
+                UniValue obj(UniValue::VOBJ);
+                obj.pushKV("handle", "@" + rec.handle);
+                obj.pushKV("address", ScriptToAddressString(rec.owner_script));
+                obj.pushKV("bio", bio);
+                obj.pushKV("nft_count", nft_counts[rec.owner_script]);
+                arr.push_back(std::move(obj));
+            }
+            return arr;
+        },
+    };
+}
+
 static const CRPCCommand commands[] =
 {
     { "assets", "checkhandle",     &checkhandle,     {"handle"} },
@@ -422,6 +586,8 @@ static const CRPCCommand commands[] =
     { "assets", "listnfts",        &listnfts,        {"count", "skip", "collection_id"} },
     { "assets", "getlisting",      &getlisting,      {"nft_id"} },
     { "assets", "listlistings",    &listlistings,    {"count", "skip"} },
+    { "assets", "getprofile",      &getprofile,      {"query"} },
+    { "assets", "searchusers",     &searchusers,     {"query", "count"} },
 };
 
 void RegisterAssetRPCCommands(CRPCTable& t)

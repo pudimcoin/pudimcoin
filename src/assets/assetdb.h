@@ -101,6 +101,17 @@ struct ListingRecord {
     }
 };
 
+struct ProfileRecord {
+    CScript owner_script;
+    std::string bio;
+    int32_t updated_height{0};
+
+    SERIALIZE_METHODS(ProfileRecord, obj)
+    {
+        READWRITE(obj.owner_script, obj.bio, obj.updated_height);
+    }
+};
+
 struct OutPointUndoEntry {
     COutPoint outpoint;
     bool had_prev{false};
@@ -149,6 +160,14 @@ struct ListingUndoEntry {
     SERIALIZE_METHODS(ListingUndoEntry, obj) { READWRITE(obj.nft_id, obj.had_prev, obj.prev); }
 };
 
+struct ProfileUndoEntry {
+    CScript owner_script;
+    bool had_prev{false};
+    ProfileRecord prev;
+
+    SERIALIZE_METHODS(ProfileUndoEntry, obj) { READWRITE(obj.owner_script, obj.had_prev, obj.prev); }
+};
+
 struct BlockAssetUndo {
     std::vector<OutPointUndoEntry> outpoints;
     std::vector<HandleUndoEntry> handles;
@@ -156,8 +175,9 @@ struct BlockAssetUndo {
     std::vector<CollectionUndoEntry> collections;
     std::vector<NftUndoEntry> nfts;
     std::vector<ListingUndoEntry> listings;
+    std::vector<ProfileUndoEntry> profiles;
 
-    SERIALIZE_METHODS(BlockAssetUndo, obj) { READWRITE(obj.outpoints, obj.handles, obj.owners, obj.collections, obj.nfts, obj.listings); }
+    SERIALIZE_METHODS(BlockAssetUndo, obj) { READWRITE(obj.outpoints, obj.handles, obj.owners, obj.collections, obj.nfts, obj.listings, obj.profiles); }
 };
 
 class CAssetDB {
@@ -170,8 +190,11 @@ private:
     bool ReadCollectionLocked(const uint256& collection_id, CollectionRecord& out) const;
     bool ReadNftLocked(const uint256& nft_id, NftRecord& out) const;
     bool ReadListingLocked(const uint256& nft_id, ListingRecord& out) const;
+    bool ReadProfileLocked(const CScript& owner_script, ProfileRecord& out) const;
 
 public:
+    using PrevScriptLookup = std::function<bool(size_t tx_idx, size_t vin_idx, CScript& out_script)>;
+
     explicit CAssetDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
 
     bool IsAssetOutPoint(const COutPoint& outpoint) const;
@@ -189,9 +212,11 @@ public:
     std::vector<NftRecord> ListNfts(size_t count = 100, size_t skip = 0, const uint256& collection_filter = uint256()) const;
     bool GetListing(const uint256& nft_id, ListingRecord& out) const;
     std::vector<ListingRecord> ListListings(size_t count = 100, size_t skip = 0) const;
+    bool GetProfile(const CScript& owner_script, ProfileRecord& out) const;
+    std::vector<HandleRecord> SearchHandles(const std::string& query, size_t count = 20) const;
 
-    bool CheckTransaction(const CTransaction& tx, std::string& strError) const;
-    bool ConnectBlock(const CBlock& block, const uint256& blockHash, int nHeight, bool fJustCheck, std::string& strError);
+    bool CheckTransaction(const CTransaction& tx, std::string& strError, const PrevScriptLookup& prev_script = nullptr) const;
+    bool ConnectBlock(const CBlock& block, const uint256& blockHash, int nHeight, bool fJustCheck, std::string& strError, const PrevScriptLookup& prev_script = nullptr);
     bool DisconnectBlock(const uint256& blockHash, std::string& strError);
     bool ReconcileWithChain(int chainHeight,
                             const std::function<uint256(int)>& getBlockHash,

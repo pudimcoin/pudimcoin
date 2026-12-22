@@ -135,6 +135,7 @@ private:
     QAction* historyAction = nullptr;
     QAction* nftsAction = nullptr;
     QAction* marketplaceAction = nullptr;
+    QAction* profilesAction = nullptr;
     QAction* quitAction = nullptr;
     QAction* sendCoinsAction = nullptr;
     QAction* sendCoinsMenuAction = nullptr;
@@ -276,6 +277,7 @@ public Q_SLOTS:
     void gotoHistoryPage();
     void gotoNftsPage();
     void gotoMarketplacePage();
+    void gotoProfilesPage();
     /** Switch to receive coins page */
     void gotoReceiveCoinsPage();
     /** Switch to send coins page */

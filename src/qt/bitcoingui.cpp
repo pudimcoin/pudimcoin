@@ -277,19 +277,26 @@ void BitcoinGUI::createActions()
     historyAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_4));
     tabGroup->addAction(historyAction);
 
-    nftsAction = new QAction(platformStyle->SingleColorIcon(":/icons/address-book"), tr("Meus &NFTs"), this);
+    nftsAction = new QAction(platformStyle->SingleColorIcon(":/icons/nfts"), tr("Meus &NFTs"), this);
     nftsAction->setStatusTip(tr("Visualizar, criar, vender e trocar seus NFTs e Coleções"));
     nftsAction->setToolTip(nftsAction->statusTip());
     nftsAction->setCheckable(true);
     nftsAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_5));
     tabGroup->addAction(nftsAction);
 
-    marketplaceAction = new QAction(platformStyle->SingleColorIcon(":/icons/send"), tr("&Marketplace"), this);
+    marketplaceAction = new QAction(platformStyle->SingleColorIcon(":/icons/marketplace"), tr("&Marketplace"), this);
     marketplaceAction->setStatusTip(tr("Explorar e comprar NFTs anunciados na rede Pudimcoin"));
     marketplaceAction->setToolTip(marketplaceAction->statusTip());
     marketplaceAction->setCheckable(true);
     marketplaceAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_6));
     tabGroup->addAction(marketplaceAction);
+
+    profilesAction = new QAction(platformStyle->SingleColorIcon(":/icons/profiles"), tr("&Perfis"), this);
+    profilesAction->setStatusTip(tr("Pesquisar usuários por @handle ou endereço, ver perfis e NFTs"));
+    profilesAction->setToolTip(profilesAction->statusTip());
+    profilesAction->setCheckable(true);
+    profilesAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_7));
+    tabGroup->addAction(profilesAction);
 
 #ifdef ENABLE_WALLET
     // These showNormalIfMinimized are needed because Send Coins and Receive Coins
@@ -310,6 +317,8 @@ void BitcoinGUI::createActions()
     connect(nftsAction, &QAction::triggered, this, &BitcoinGUI::gotoNftsPage);
     connect(marketplaceAction, &QAction::triggered, [this]{ showNormalIfMinimized(); });
     connect(marketplaceAction, &QAction::triggered, this, &BitcoinGUI::gotoMarketplacePage);
+    connect(profilesAction, &QAction::triggered, [this]{ showNormalIfMinimized(); });
+    connect(profilesAction, &QAction::triggered, this, &BitcoinGUI::gotoProfilesPage);
 #endif // ENABLE_WALLET
 
     quitAction = new QAction(tr("E&xit"), this);
@@ -570,6 +579,7 @@ void BitcoinGUI::createToolBars()
         toolbar->addAction(historyAction);
         toolbar->addAction(nftsAction);
         toolbar->addAction(marketplaceAction);
+        toolbar->addAction(profilesAction);
         overviewAction->setChecked(true);
 
 #ifdef ENABLE_WALLET
@@ -759,6 +769,7 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     historyAction->setEnabled(enabled);
     nftsAction->setEnabled(enabled);
     marketplaceAction->setEnabled(enabled);
+    profilesAction->setEnabled(enabled);
     encryptWalletAction->setEnabled(enabled);
     backupWalletAction->setEnabled(enabled);
     changePassphraseAction->setEnabled(enabled);
@@ -902,6 +913,12 @@ void BitcoinGUI::gotoMarketplacePage()
 {
     marketplaceAction->setChecked(true);
     if (walletFrame) walletFrame->gotoMarketplacePage();
+}
+
+void BitcoinGUI::gotoProfilesPage()
+{
+    profilesAction->setChecked(true);
+    if (walletFrame) walletFrame->gotoProfilesPage();
 }
 
 void BitcoinGUI::gotoReceiveCoinsPage()

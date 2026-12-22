@@ -103,6 +103,7 @@ public:
         MarketCancel,
         MarketBuy,
         AssetTrade,
+        ProfileSetBio,
     };
 
     Type type{Type::Other};

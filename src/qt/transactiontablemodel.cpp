@@ -401,6 +401,8 @@ QString TransactionTableModel::formatTxType(const WalletTxRecord *wtx) const
         return tr("Compra/Venda de NFT");
     case WalletTxRecord::AssetTrade:
         return tr("Troca de NFTs");
+    case WalletTxRecord::ProfileSetBio:
+        return tr("Atualização de perfil");
     default:
         return QString();
     }
@@ -428,6 +430,7 @@ QVariant TransactionTableModel::txAddressDecoration(const WalletTxRecord *wtx) c
     case WalletTxRecord::MarketList:
     case WalletTxRecord::MarketBuy:
     case WalletTxRecord::AssetTrade:
+    case WalletTxRecord::ProfileSetBio:
         return QIcon(":/icons/tx_inout");
     case WalletTxRecord::HandleAccept:
         return QIcon(":/icons/tx_input");
@@ -477,6 +480,7 @@ QString TransactionTableModel::formatTxToAddress(const WalletTxRecord *wtx, bool
     case WalletTxRecord::MarketCancel:
     case WalletTxRecord::MarketBuy:
     case WalletTxRecord::AssetTrade:
+    case WalletTxRecord::ProfileSetBio:
         return QString::fromStdString(wtx->address) + watchAddress;
     default:
         return tr("(n/a)") + watchAddress;
@@ -573,7 +577,7 @@ QString TransactionTableModel::formatTooltip(const WalletTxRecord *rec) const
        rec->type==WalletTxRecord::NftTransfer || rec->type==WalletTxRecord::NftBurn ||
        rec->type==WalletTxRecord::NftUpdateUri || rec->type==WalletTxRecord::MarketList ||
        rec->type==WalletTxRecord::MarketCancel || rec->type==WalletTxRecord::MarketBuy ||
-       rec->type==WalletTxRecord::AssetTrade)
+       rec->type==WalletTxRecord::AssetTrade || rec->type==WalletTxRecord::ProfileSetBio)
     {
         tooltip += QString(" ") + formatTxToAddress(rec, true);
     }

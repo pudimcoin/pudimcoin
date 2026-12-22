@@ -1027,7 +1027,14 @@ bool MemPoolAccept::ConsensusScriptChecks(ATMPArgs& args, Workspace& ws, Precomp
 
     if (assets::g_assetdb) {
         std::string asset_err;
-        if (!assets::g_assetdb->CheckTransaction(tx, asset_err)) {
+        auto prev_script = [&](size_t, size_t vin_idx, CScript& out_script) -> bool {
+            if (vin_idx >= tx.vin.size()) return false;
+            const Coin& coin = m_view.AccessCoin(tx.vin[vin_idx].prevout);
+            if (coin.IsSpent()) return false;
+            out_script = coin.out.scriptPubKey;
+            return true;
+        };
+        if (!assets::g_assetdb->CheckTransaction(tx, asset_err, prev_script)) {
             return state.Invalid(TxValidationResult::TX_CONSENSUS, asset_err);
         }
         int op_index = -1;
@@ -2361,7 +2368,14 @@ bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state,
 
     if (fUpdateAssets && assets::g_assetdb) {
         std::string asset_err;
-        if (!assets::g_assetdb->ConnectBlock(block, pindex->GetBlockHash(), pindex->nHeight, fJustCheck, asset_err)) {
+        auto prev_script = [&](size_t tx_idx, size_t vin_idx, CScript& out_script) -> bool {
+            if (tx_idx == 0 || tx_idx - 1 >= blockundo.vtxundo.size()) return false;
+            const auto& vprev = blockundo.vtxundo[tx_idx - 1].vprevout;
+            if (vin_idx >= vprev.size()) return false;
+            out_script = vprev[vin_idx].out.scriptPubKey;
+            return true;
+        };
+        if (!assets::g_assetdb->ConnectBlock(block, pindex->GetBlockHash(), pindex->nHeight, fJustCheck, asset_err, prev_script)) {
             LogPrintf("ERROR: ConnectBlock(): %s\n", asset_err);
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, asset_err);
         }
