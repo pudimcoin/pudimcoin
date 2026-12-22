@@ -1,0 +1,57 @@
+name: Build and Release Pudimcoin
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        target: [windows, linux, linux-arm64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ${{ matrix.target }} via Docker
+        run: |
+          chmod +x build.sh docker/build-entrypoint.sh
+          ./build.sh "${{ matrix.target }}"
+
+      - name: Package ${{ matrix.target }}
+        run: |
+          mkdir -p dist
+          if [ "${{ matrix.target }}" = "windows" ]; then
+            cp build-output/windows/*.exe dist/
+            (cd dist && zip -r "../pudimcoin-${{ matrix.target }}.zip" .)
+          else
+            tar -czf "pudimcoin-${{ matrix.target }}.tar.gz" -C "build-output/${{ matrix.target }}" .
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pudimcoin-${{ matrix.target }}
+          path: |
+            pudimcoin-${{ matrix.target }}.zip
+            pudimcoin-${{ matrix.target }}.tar.gz
+          if-no-files-found: ignore
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
