@@ -11,6 +11,8 @@ namespace assets {
 static constexpr char DB_OUTPOINT = 'u';
 static constexpr char DB_HANDLE = 'n';
 static constexpr char DB_OWNER = 'o';
+static constexpr char DB_COLLECTION = 'c';
+static constexpr char DB_NFT = 'a';
 static constexpr char DB_UNDO = 'r';
 static constexpr char DB_BEST_HEIGHT = 'B';
 static constexpr char DB_HEIGHT_HASH = 'H';
@@ -26,9 +28,13 @@ private:
     std::map<COutPoint, std::pair<bool, OutPointAsset>> m_outpoints;
     std::map<std::string, std::pair<bool, HandleRecord>> m_handles;
     std::map<CScript, std::pair<bool, std::string>> m_owners;
+    std::map<uint256, std::pair<bool, CollectionRecord>> m_collections;
+    std::map<uint256, std::pair<bool, NftRecord>> m_nfts;
     std::map<COutPoint, std::pair<bool, OutPointAsset>> m_orig_outpoints;
     std::map<std::string, std::pair<bool, HandleRecord>> m_orig_handles;
     std::map<CScript, std::pair<bool, std::string>> m_orig_owners;
+    std::map<uint256, std::pair<bool, CollectionRecord>> m_orig_collections;
+    std::map<uint256, std::pair<bool, NftRecord>> m_orig_nfts;
 
 public:
     explicit AssetOverlay(const CDBWrapper& db) : m_db(db) {}
@@ -66,6 +72,28 @@ public:
         return m_db.Read(std::make_pair(DB_OWNER, owner_script), out);
     }
 
+    bool GetCollection(const uint256& collection_id, CollectionRecord& out) const
+    {
+        auto it = m_collections.find(collection_id);
+        if (it != m_collections.end()) {
+            if (!it->second.first) return false;
+            out = it->second.second;
+            return true;
+        }
+        return m_db.Read(std::make_pair(DB_COLLECTION, collection_id), out);
+    }
+
+    bool GetNft(const uint256& nft_id, NftRecord& out) const
+    {
+        auto it = m_nfts.find(nft_id);
+        if (it != m_nfts.end()) {
+            if (!it->second.first) return false;
+            out = it->second.second;
+            return true;
+        }
+        return m_db.Read(std::make_pair(DB_NFT, nft_id), out);
+    }
+
     void SnapshotOutPoint(const COutPoint& outpoint)
     {
         if (m_orig_outpoints.count(outpoint) == 0) {
@@ -90,6 +118,24 @@ public:
             std::string prev;
             bool exists = m_db.Read(std::make_pair(DB_OWNER, owner_script), prev);
             m_orig_owners[owner_script] = std::make_pair(exists, prev);
+        }
+    }
+
+    void SnapshotCollection(const uint256& collection_id)
+    {
+        if (m_orig_collections.count(collection_id) == 0) {
+            CollectionRecord prev;
+            bool exists = m_db.Read(std::make_pair(DB_COLLECTION, collection_id), prev);
+            m_orig_collections[collection_id] = std::make_pair(exists, prev);
+        }
+    }
+
+    void SnapshotNft(const uint256& nft_id)
+    {
+        if (m_orig_nfts.count(nft_id) == 0) {
+            NftRecord prev;
+            bool exists = m_db.Read(std::make_pair(DB_NFT, nft_id), prev);
+            m_orig_nfts[nft_id] = std::make_pair(exists, prev);
         }
     }
 
@@ -123,6 +169,18 @@ public:
         m_owners[owner_script] = std::make_pair(false, std::string());
     }
 
+    void SetCollection(const uint256& collection_id, const CollectionRecord& rec)
+    {
+        SnapshotCollection(collection_id);
+        m_collections[collection_id] = std::make_pair(true, rec);
+    }
+
+    void SetNft(const uint256& nft_id, const NftRecord& rec)
+    {
+        SnapshotNft(nft_id);
+        m_nfts[nft_id] = std::make_pair(true, rec);
+    }
+
     void WriteToBatch(CDBBatch& batch, const uint256& blockHash) const
     {
         for (const auto& kv : m_outpoints) {
@@ -146,8 +204,23 @@ public:
                 batch.Erase(std::make_pair(DB_OWNER, kv.first));
             }
         }
+        for (const auto& kv : m_collections) {
+            if (kv.second.first) {
+                batch.Write(std::make_pair(DB_COLLECTION, kv.first), kv.second.second);
+            } else {
+                batch.Erase(std::make_pair(DB_COLLECTION, kv.first));
+            }
+        }
+        for (const auto& kv : m_nfts) {
+            if (kv.second.first) {
+                batch.Write(std::make_pair(DB_NFT, kv.first), kv.second.second);
+            } else {
+                batch.Erase(std::make_pair(DB_NFT, kv.first));
+            }
+        }
 
-        if (!m_orig_outpoints.empty() || !m_orig_handles.empty() || !m_orig_owners.empty()) {
+        if (!m_orig_outpoints.empty() || !m_orig_handles.empty() || !m_orig_owners.empty() ||
+            !m_orig_collections.empty() || !m_orig_nfts.empty()) {
             BlockAssetUndo undo;
             undo.outpoints.reserve(m_orig_outpoints.size());
             for (const auto& kv : m_orig_outpoints) {
@@ -172,6 +245,22 @@ public:
                 entry.had_prev = kv.second.first;
                 entry.prev = kv.second.second;
                 undo.owners.push_back(std::move(entry));
+            }
+            undo.collections.reserve(m_orig_collections.size());
+            for (const auto& kv : m_orig_collections) {
+                CollectionUndoEntry entry;
+                entry.collection_id = kv.first;
+                entry.had_prev = kv.second.first;
+                entry.prev = kv.second.second;
+                undo.collections.push_back(std::move(entry));
+            }
+            undo.nfts.reserve(m_orig_nfts.size());
+            for (const auto& kv : m_orig_nfts) {
+                NftUndoEntry entry;
+                entry.nft_id = kv.first;
+                entry.had_prev = kv.second.first;
+                entry.prev = kv.second.second;
+                undo.nfts.push_back(std::move(entry));
             }
             batch.Write(std::make_pair(DB_UNDO, blockHash), undo);
         }
@@ -466,6 +555,230 @@ bool ValidateAndApplyTx(const CTransaction& tx, int nHeight, AssetOverlay& overl
             return true;
         }
 
+        case AssetOpCode::COLLECTION_CREATE: {
+            if (!spent_assets.empty()) {
+                strError = "bad-collection-create: cannot spend existing asset UTXO";
+                return false;
+            }
+            if (tx.vout.size() < 2) {
+                strError = "bad-collection-create: missing authority asset output";
+                return false;
+            }
+            if (tx.vout[0].nValue < COLLECTION_BURN_FEE) {
+                strError = "bad-collection-create: insufficient burn fee";
+                return false;
+            }
+            if (tx.vout[1].nValue != ASSET_UTXO_VALUE || tx.vout[1].scriptPubKey.IsUnspendable()) {
+                strError = "bad-collection-create: invalid authority output value or script";
+                return false;
+            }
+
+            const uint256 collection_id = tx.GetHash();
+            CollectionRecord existing;
+            if (overlay.GetCollection(collection_id, existing)) {
+                strError = "bad-collection-create: collection already exists";
+                return false;
+            }
+
+            COutPoint new_outpoint(collection_id, 1);
+            OutPointAsset new_asset;
+            new_asset.type = static_cast<uint8_t>(AssetType::COLLECTION);
+            new_asset.id = collection_id.GetHex();
+
+            CollectionRecord rec;
+            rec.collection_id = collection_id;
+            rec.outpoint = new_outpoint;
+            rec.creator_script = tx.vout[1].scriptPubKey;
+            rec.name = payload.name;
+            rec.description = payload.description;
+            rec.max_supply = payload.max_supply;
+            rec.minted_count = 0;
+            rec.created_height = nHeight;
+            rec.active = true;
+
+            overlay.SetOutPoint(new_outpoint, new_asset);
+            overlay.SetCollection(collection_id, rec);
+            return true;
+        }
+
+        case AssetOpCode::NFT_MINT: {
+            const uint256 nft_id = tx.GetHash();
+            NftRecord existing_nft;
+            if (overlay.GetNft(nft_id, existing_nft)) {
+                strError = "bad-nft-mint: nft already exists";
+                return false;
+            }
+            if (tx.vout[0].nValue < NFT_MINT_BURN_FEE) {
+                strError = "bad-nft-mint: insufficient burn fee";
+                return false;
+            }
+            const size_t min_vouts = payload.has_collection ? 3 : 2;
+            if (tx.vout.size() < min_vouts) {
+                strError = "bad-nft-mint: missing required outputs";
+                return false;
+            }
+            if (tx.vout[1].nValue != ASSET_UTXO_VALUE || tx.vout[1].scriptPubKey.IsUnspendable()) {
+                strError = "bad-nft-mint: invalid nft owner output value or script";
+                return false;
+            }
+
+            CScript creator_script = tx.vout[1].scriptPubKey;
+            if (payload.has_collection) {
+                if (spent_assets.size() != 1 ||
+                    spent_assets[0].second.type != static_cast<uint8_t>(AssetType::COLLECTION) ||
+                    spent_assets[0].second.id != payload.collection_id.GetHex()) {
+                    strError = "bad-nft-mint: must spend exact collection authority UTXO";
+                    return false;
+                }
+                if (tx.vout[2].nValue != ASSET_UTXO_VALUE || tx.vout[2].scriptPubKey.IsUnspendable()) {
+                    strError = "bad-nft-mint: invalid collection authority output value or script";
+                    return false;
+                }
+                CollectionRecord col;
+                if (!overlay.GetCollection(payload.collection_id, col) || !col.active || col.outpoint != spent_assets[0].first) {
+                    strError = "bad-nft-mint: collection state mismatch";
+                    return false;
+                }
+                if (col.max_supply > 0 && col.minted_count >= col.max_supply) {
+                    strError = "bad-nft-mint: collection max supply reached";
+                    return false;
+                }
+                if (tx.vout[2].scriptPubKey != col.creator_script) {
+                    strError = "bad-nft-mint: output 2 must remain with collection creator";
+                    return false;
+                }
+
+                COutPoint new_col_outpoint(nft_id, 2);
+                overlay.EraseOutPoint(spent_assets[0].first);
+                overlay.SetOutPoint(new_col_outpoint, spent_assets[0].second);
+                col.outpoint = new_col_outpoint;
+                col.minted_count++;
+                overlay.SetCollection(payload.collection_id, col);
+                creator_script = col.creator_script;
+            } else {
+                if (!spent_assets.empty()) {
+                    strError = "bad-nft-mint: standalone nft cannot spend existing asset UTXO";
+                    return false;
+                }
+            }
+
+            COutPoint new_nft_outpoint(nft_id, 1);
+            OutPointAsset nft_asset;
+            nft_asset.type = static_cast<uint8_t>(AssetType::NFT);
+            nft_asset.id = nft_id.GetHex();
+
+            NftRecord rec;
+            rec.nft_id = nft_id;
+            rec.collection_id = payload.has_collection ? payload.collection_id : uint256();
+            rec.outpoint = new_nft_outpoint;
+            rec.owner_script = tx.vout[1].scriptPubKey;
+            rec.creator_script = creator_script;
+            rec.name = payload.name;
+            rec.description = payload.description;
+            rec.uri = payload.uri;
+            rec.content_hash = payload.content_hash;
+            rec.minted_height = nHeight;
+            rec.updated_height = nHeight;
+            rec.active = true;
+
+            overlay.SetOutPoint(new_nft_outpoint, nft_asset);
+            overlay.SetNft(nft_id, rec);
+            return true;
+        }
+
+        case AssetOpCode::NFT_TRANSFER: {
+            if (spent_assets.size() != 1 ||
+                spent_assets[0].second.type != static_cast<uint8_t>(AssetType::NFT) ||
+                spent_assets[0].second.id != payload.nft_id.GetHex()) {
+                strError = "bad-nft-transfer: must spend exact nft UTXO";
+                return false;
+            }
+            if (tx.vout.size() < 2) {
+                strError = "bad-nft-transfer: missing recipient output";
+                return false;
+            }
+            if (tx.vout[1].nValue != ASSET_UTXO_VALUE || tx.vout[1].scriptPubKey.IsUnspendable()) {
+                strError = "bad-nft-transfer: invalid recipient output value or script";
+                return false;
+            }
+
+            NftRecord rec;
+            if (!overlay.GetNft(payload.nft_id, rec) || !rec.active || rec.outpoint != spent_assets[0].first) {
+                strError = "bad-nft-transfer: nft state mismatch";
+                return false;
+            }
+
+            COutPoint new_outpoint(tx.GetHash(), 1);
+            overlay.EraseOutPoint(spent_assets[0].first);
+            overlay.SetOutPoint(new_outpoint, spent_assets[0].second);
+
+            rec.outpoint = new_outpoint;
+            rec.owner_script = tx.vout[1].scriptPubKey;
+            rec.updated_height = nHeight;
+            overlay.SetNft(payload.nft_id, rec);
+            return true;
+        }
+
+        case AssetOpCode::NFT_BURN: {
+            if (spent_assets.size() != 1 ||
+                spent_assets[0].second.type != static_cast<uint8_t>(AssetType::NFT) ||
+                spent_assets[0].second.id != payload.nft_id.GetHex()) {
+                strError = "bad-nft-burn: must spend exact nft UTXO";
+                return false;
+            }
+
+            NftRecord rec;
+            if (!overlay.GetNft(payload.nft_id, rec) || !rec.active || rec.outpoint != spent_assets[0].first) {
+                strError = "bad-nft-burn: nft state mismatch";
+                return false;
+            }
+
+            overlay.EraseOutPoint(spent_assets[0].first);
+            rec.outpoint.SetNull();
+            rec.owner_script.clear();
+            rec.updated_height = nHeight;
+            rec.active = false;
+            overlay.SetNft(payload.nft_id, rec);
+            return true;
+        }
+
+        case AssetOpCode::NFT_UPDATE_URI: {
+            if (spent_assets.size() != 1 ||
+                spent_assets[0].second.type != static_cast<uint8_t>(AssetType::NFT) ||
+                spent_assets[0].second.id != payload.nft_id.GetHex()) {
+                strError = "bad-nft-update-uri: must spend exact nft UTXO";
+                return false;
+            }
+            if (tx.vout.size() < 2) {
+                strError = "bad-nft-update-uri: missing owner output";
+                return false;
+            }
+            if (tx.vout[1].nValue != ASSET_UTXO_VALUE || tx.vout[1].scriptPubKey.IsUnspendable()) {
+                strError = "bad-nft-update-uri: invalid owner output value or script";
+                return false;
+            }
+
+            NftRecord rec;
+            if (!overlay.GetNft(payload.nft_id, rec) || !rec.active || rec.outpoint != spent_assets[0].first) {
+                strError = "bad-nft-update-uri: nft state mismatch";
+                return false;
+            }
+            if (tx.vout[1].scriptPubKey != rec.owner_script) {
+                strError = "bad-nft-update-uri: output 1 must remain with current owner";
+                return false;
+            }
+
+            COutPoint new_outpoint(tx.GetHash(), 1);
+            overlay.EraseOutPoint(spent_assets[0].first);
+            overlay.SetOutPoint(new_outpoint, spent_assets[0].second);
+
+            rec.outpoint = new_outpoint;
+            rec.uri = payload.uri;
+            rec.updated_height = nHeight;
+            overlay.SetNft(payload.nft_id, rec);
+            return true;
+        }
+
         default:
             strError = "bad-asset-opcode: unsupported operation";
             return false;
@@ -487,6 +800,16 @@ bool CAssetDB::ReadOutPointLocked(const COutPoint& outpoint, OutPointAsset& out)
 bool CAssetDB::ReadHandleLocked(const std::string& handle, HandleRecord& out) const
 {
     return db.Read(std::make_pair(DB_HANDLE, handle), out);
+}
+
+bool CAssetDB::ReadCollectionLocked(const uint256& collection_id, CollectionRecord& out) const
+{
+    return db.Read(std::make_pair(DB_COLLECTION, collection_id), out);
+}
+
+bool CAssetDB::ReadNftLocked(const uint256& nft_id, NftRecord& out) const
+{
+    return db.Read(std::make_pair(DB_NFT, nft_id), out);
 }
 
 bool CAssetDB::IsAssetOutPoint(const COutPoint& outpoint) const
@@ -588,6 +911,76 @@ std::vector<HandleRecord> CAssetDB::ListHandlesByOwner(const CScript& owner_scri
     return result;
 }
 
+bool CAssetDB::GetCollection(const uint256& collection_id, CollectionRecord& out) const
+{
+    LOCK(cs_assets);
+    return ReadCollectionLocked(collection_id, out) && out.active;
+}
+
+std::vector<CollectionRecord> CAssetDB::ListCollections(size_t count, size_t skip) const
+{
+    LOCK(cs_assets);
+    std::vector<CollectionRecord> result;
+    std::unique_ptr<CDBIterator> pcursor(db.NewIterator());
+    pcursor->Seek(std::make_pair(DB_COLLECTION, uint256()));
+    size_t seen = 0;
+    while (pcursor->Valid()) {
+        std::pair<char, uint256> key;
+        if (!pcursor->GetKey(key) || key.first != DB_COLLECTION) {
+            break;
+        }
+        CollectionRecord rec;
+        if (pcursor->GetValue(rec) && rec.active) {
+            if (seen >= skip) {
+                result.push_back(std::move(rec));
+                if (result.size() >= count) {
+                    break;
+                }
+            }
+            seen++;
+        }
+        pcursor->Next();
+    }
+    return result;
+}
+
+bool CAssetDB::GetNft(const uint256& nft_id, NftRecord& out) const
+{
+    LOCK(cs_assets);
+    return ReadNftLocked(nft_id, out) && out.active;
+}
+
+std::vector<NftRecord> CAssetDB::ListNfts(size_t count, size_t skip, const uint256& collection_filter) const
+{
+    LOCK(cs_assets);
+    std::vector<NftRecord> result;
+    std::unique_ptr<CDBIterator> pcursor(db.NewIterator());
+    pcursor->Seek(std::make_pair(DB_NFT, uint256()));
+    size_t seen = 0;
+    while (pcursor->Valid()) {
+        std::pair<char, uint256> key;
+        if (!pcursor->GetKey(key) || key.first != DB_NFT) {
+            break;
+        }
+        NftRecord rec;
+        if (pcursor->GetValue(rec) && rec.active) {
+            if (!collection_filter.IsNull() && rec.collection_id != collection_filter) {
+                pcursor->Next();
+                continue;
+            }
+            if (seen >= skip) {
+                result.push_back(std::move(rec));
+                if (result.size() >= count) {
+                    break;
+                }
+            }
+            seen++;
+        }
+        pcursor->Next();
+    }
+    return result;
+}
+
 bool CAssetDB::CheckTransaction(const CTransaction& tx, std::string& strError) const
 {
     LOCK(cs_assets);
@@ -655,6 +1048,20 @@ bool CAssetDB::DisconnectBlock(const uint256& blockHash, std::string& strError)
                 batch.Write(std::make_pair(DB_OWNER, entry.owner_script), entry.prev);
             } else {
                 batch.Erase(std::make_pair(DB_OWNER, entry.owner_script));
+            }
+        }
+        for (const auto& entry : undo.collections) {
+            if (entry.had_prev) {
+                batch.Write(std::make_pair(DB_COLLECTION, entry.collection_id), entry.prev);
+            } else {
+                batch.Erase(std::make_pair(DB_COLLECTION, entry.collection_id));
+            }
+        }
+        for (const auto& entry : undo.nfts) {
+            if (entry.had_prev) {
+                batch.Write(std::make_pair(DB_NFT, entry.nft_id), entry.prev);
+            } else {
+                batch.Erase(std::make_pair(DB_NFT, entry.nft_id));
             }
         }
         batch.Erase(std::make_pair(DB_UNDO, blockHash));

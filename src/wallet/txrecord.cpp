@@ -164,6 +164,11 @@ std::string WalletTxRecord::GetType() const
         case HandleReject: return "HandleReject";
         case HandleCancel: return "HandleCancel";
         case HandleBurn: return "HandleBurn";
+        case CollectionCreate: return "CollectionCreate";
+        case NftMint: return "NftMint";
+        case NftTransfer: return "NftTransfer";
+        case NftBurn: return "NftBurn";
+        case NftUpdateUri: return "NftUpdateUri";
     }
 
     assert(false);

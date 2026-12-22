@@ -34,6 +34,48 @@ UniValue HandleRecordToJSON(const assets::HandleRecord& rec)
     return obj;
 }
 
+UniValue CollectionRecordToJSON(const assets::CollectionRecord& rec)
+{
+    UniValue obj(UniValue::VOBJ);
+    obj.pushKV("collection_id", rec.collection_id.GetHex());
+    obj.pushKV("name", rec.name);
+    obj.pushKV("description", rec.description);
+    obj.pushKV("creator_address", ScriptToAddressString(rec.creator_script));
+    obj.pushKV("max_supply", static_cast<int64_t>(rec.max_supply));
+    obj.pushKV("minted_count", static_cast<int64_t>(rec.minted_count));
+    obj.pushKV("txid", rec.outpoint.hash.GetHex());
+    obj.pushKV("vout", static_cast<int>(rec.outpoint.n));
+    obj.pushKV("created_height", rec.created_height);
+    obj.pushKV("active", rec.active);
+    return obj;
+}
+
+UniValue NftRecordToJSON(const assets::NftRecord& rec)
+{
+    UniValue obj(UniValue::VOBJ);
+    obj.pushKV("nft_id", rec.nft_id.GetHex());
+    obj.pushKV("collection_id", rec.collection_id.IsNull() ? "" : rec.collection_id.GetHex());
+    obj.pushKV("name", rec.name);
+    obj.pushKV("description", rec.description);
+    obj.pushKV("uri", rec.uri);
+    obj.pushKV("content_hash", rec.content_hash.IsNull() ? "" : rec.content_hash.GetHex());
+    obj.pushKV("owner_address", ScriptToAddressString(rec.owner_script));
+    obj.pushKV("creator_address", ScriptToAddressString(rec.creator_script));
+    std::string owner_handle, creator_handle;
+    if (assets::g_assetdb) {
+        assets::g_assetdb->OwnerHasHandle(rec.owner_script, owner_handle);
+        assets::g_assetdb->OwnerHasHandle(rec.creator_script, creator_handle);
+    }
+    obj.pushKV("owner_handle", owner_handle.empty() ? "" : "@" + owner_handle);
+    obj.pushKV("creator_handle", creator_handle.empty() ? "" : "@" + creator_handle);
+    obj.pushKV("txid", rec.outpoint.hash.GetHex());
+    obj.pushKV("vout", static_cast<int>(rec.outpoint.n));
+    obj.pushKV("minted_height", rec.minted_height);
+    obj.pushKV("updated_height", rec.updated_height);
+    obj.pushKV("active", rec.active);
+    return obj;
+}
+
 } // namespace
 
 static RPCHelpMan checkhandle()
@@ -157,11 +199,126 @@ static RPCHelpMan listhandles()
     };
 }
 
+static RPCHelpMan getcollection()
+{
+    return RPCHelpMan{"getcollection",
+        "\nQuery details of an active Pudimcoin NFT collection.\n",
+        {
+            {"collection_id", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The collection ID (creation txid)."},
+        },
+        RPCResult{RPCResult::Type::OBJ, "", "", {{RPCResult::Type::ELISION, "", ""}}},
+        RPCExamples{HelpExampleCli("getcollection", "\"<collection_id>\"")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            const uint256 id = ParseHashV(request.params[0], "collection_id");
+            assets::CollectionRecord rec;
+            if (!assets::g_assetdb->GetCollection(id, rec)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Collection not found");
+            }
+            return CollectionRecordToJSON(rec);
+        },
+    };
+}
+
+static RPCHelpMan listcollections()
+{
+    return RPCHelpMan{"listcollections",
+        "\nList active Pudimcoin NFT collections.\n",
+        {
+            {"count", RPCArg::Type::NUM, /* default */ "100", "Maximum number of collections to return."},
+            {"skip", RPCArg::Type::NUM, /* default */ "0", "Number of collections to skip."},
+        },
+        RPCResult{RPCResult::Type::ARR, "", "", {{RPCResult::Type::ELISION, "", ""}}},
+        RPCExamples{HelpExampleCli("listcollections", "50 0")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            const int64_t count = request.params[0].isNull() ? 100 : request.params[0].get_int64();
+            const int64_t skip = request.params[1].isNull() ? 0 : request.params[1].get_int64();
+            if (count < 0 || skip < 0) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Negative count or skip");
+            }
+            UniValue arr(UniValue::VARR);
+            for (const auto& rec : assets::g_assetdb->ListCollections(static_cast<size_t>(count), static_cast<size_t>(skip))) {
+                arr.push_back(CollectionRecordToJSON(rec));
+            }
+            return arr;
+        },
+    };
+}
+
+static RPCHelpMan getnft()
+{
+    return RPCHelpMan{"getnft",
+        "\nQuery details of an active Pudimcoin NFT.\n",
+        {
+            {"nft_id", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The NFT ID (mint txid)."},
+        },
+        RPCResult{RPCResult::Type::OBJ, "", "", {{RPCResult::Type::ELISION, "", ""}}},
+        RPCExamples{HelpExampleCli("getnft", "\"<nft_id>\"")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            const uint256 id = ParseHashV(request.params[0], "nft_id");
+            assets::NftRecord rec;
+            if (!assets::g_assetdb->GetNft(id, rec)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "NFT not found or burned");
+            }
+            return NftRecordToJSON(rec);
+        },
+    };
+}
+
+static RPCHelpMan listnfts()
+{
+    return RPCHelpMan{"listnfts",
+        "\nList active Pudimcoin NFTs, optionally filtered by collection_id.\n",
+        {
+            {"count", RPCArg::Type::NUM, /* default */ "100", "Maximum number of NFTs to return."},
+            {"skip", RPCArg::Type::NUM, /* default */ "0", "Number of NFTs to skip."},
+            {"collection_id", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "Optional collection ID filter."},
+        },
+        RPCResult{RPCResult::Type::ARR, "", "", {{RPCResult::Type::ELISION, "", ""}}},
+        RPCExamples{HelpExampleCli("listnfts", "50 0")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            const int64_t count = request.params[0].isNull() ? 100 : request.params[0].get_int64();
+            const int64_t skip = request.params[1].isNull() ? 0 : request.params[1].get_int64();
+            if (count < 0 || skip < 0) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Negative count or skip");
+            }
+            uint256 col_filter;
+            if (!request.params[2].isNull() && !request.params[2].get_str().empty()) {
+                col_filter = ParseHashV(request.params[2], "collection_id");
+            }
+            UniValue arr(UniValue::VARR);
+            for (const auto& rec : assets::g_assetdb->ListNfts(static_cast<size_t>(count), static_cast<size_t>(skip), col_filter)) {
+                arr.push_back(NftRecordToJSON(rec));
+            }
+            return arr;
+        },
+    };
+}
+
 static const CRPCCommand commands[] =
 {
-    { "assets", "checkhandle", &checkhandle, {"handle"} },
-    { "assets", "gethandle",   &gethandle,   {"handle"} },
-    { "assets", "listhandles", &listhandles, {"count", "skip"} },
+    { "assets", "checkhandle",     &checkhandle,     {"handle"} },
+    { "assets", "gethandle",       &gethandle,       {"handle"} },
+    { "assets", "listhandles",     &listhandles,     {"count", "skip"} },
+    { "assets", "getcollection",   &getcollection,   {"collection_id"} },
+    { "assets", "listcollections", &listcollections, {"count", "skip"} },
+    { "assets", "getnft",          &getnft,          {"nft_id"} },
+    { "assets", "listnfts",        &listnfts,        {"count", "skip", "collection_id"} },
 };
 
 void RegisterAssetRPCCommands(CRPCTable& t)

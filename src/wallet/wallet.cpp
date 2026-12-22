@@ -2730,7 +2730,12 @@ void CWallet::AvailableCoins(std::vector<COutputCoin>& vCoins, bool fOnlySafe, c
                     assets::AssetPayload payload;
                     std::string parse_err;
                     if (assets::FindAssetOpReturn(*wtx.tx, op_idx, payload, parse_err) == assets::ParseStatus::OK) {
-                        if (outpt.n == 1 || (payload.opcode == assets::AssetOpCode::HANDLE_TRANSFER && outpt.n == 2)) {
+                        const bool has_vout1_asset = (payload.opcode != assets::AssetOpCode::HANDLE_BURN &&
+                                                      payload.opcode != assets::AssetOpCode::HANDLE_REJECT &&
+                                                      payload.opcode != assets::AssetOpCode::NFT_BURN);
+                        const bool has_vout2_asset = (payload.opcode == assets::AssetOpCode::HANDLE_TRANSFER) ||
+                                                     (payload.opcode == assets::AssetOpCode::NFT_MINT && payload.has_collection);
+                        if ((has_vout1_asset && outpt.n == 1) || (has_vout2_asset && outpt.n == 2)) {
                             is_asset_utxo = true;
                         }
                     }

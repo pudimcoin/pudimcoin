@@ -135,7 +135,7 @@ build_target() {
     echo "==> [${name}] Compilando dependencias (${host})..."
     make -C depends "${depends_args[@]}"
 
-    if [ ! -f ./configure ] || [ ! -f ./build-aux/install-sh ] || [ ! -f ./doc/man/Makefile.in ]; then
+    if [ ! -f ./configure ] || [ ! -f ./build-aux/install-sh ] || [ ! -f ./doc/man/Makefile.in ] || [ ./build-aux/m4/bitcoin_qt.m4 -nt ./configure ]; then
         echo "==> [${name}] Executando autogen.sh..."
         ./autogen.sh
     fi
@@ -145,7 +145,7 @@ build_target() {
         configure_args+=("--without-gui")
     fi
 
-    if [ ! -f ./config.status ] || [ ./configure.ac -nt ./config.status ] || [ ! -f ./share/setup.nsi ] || [ ./share/setup.nsi.in -nt ./share/setup.nsi ]; then
+    if [ ! -f ./config.status ] || [ ./configure.ac -nt ./config.status ] || [ ./configure -nt ./config.status ] || [ ! -f ./share/setup.nsi ] || [ ./share/setup.nsi.in -nt ./share/setup.nsi ]; then
         echo "==> [${name}] Executando configure..."
         CONFIG_SITE="${work_dir}/depends/${host}/share/config.site" ./configure "${configure_args[@]}"
     fi

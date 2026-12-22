@@ -94,6 +94,11 @@ TransactionView::TransactionView(const PlatformStyle *platformStyle, QWidget *pa
                                          TransactionFilterProxy::TYPE(WalletTxRecord::HandleReject) |
                                          TransactionFilterProxy::TYPE(WalletTxRecord::HandleCancel) |
                                          TransactionFilterProxy::TYPE(WalletTxRecord::HandleBurn));
+    typeWidget->addItem(tr("NFTs"), TransactionFilterProxy::TYPE(WalletTxRecord::CollectionCreate) |
+                                      TransactionFilterProxy::TYPE(WalletTxRecord::NftMint) |
+                                      TransactionFilterProxy::TYPE(WalletTxRecord::NftTransfer) |
+                                      TransactionFilterProxy::TYPE(WalletTxRecord::NftBurn) |
+                                      TransactionFilterProxy::TYPE(WalletTxRecord::NftUpdateUri));
     typeWidget->addItem(tr("Other"), TransactionFilterProxy::TYPE(WalletTxRecord::Other));
 
     hlayout->addWidget(typeWidget);

@@ -1,5 +1,6 @@
 #include <wallet/txlist.h>
 #include <wallet/wallet.h>
+#include <assets/assetdb.h>
 #include <assets/protocol.h>
 #include <key_io.h>
 
@@ -91,12 +92,39 @@ void TxList::List(std::vector<WalletTxRecord>& tx_records, const CWalletTx& wtx,
                     break;
                 case assets::AssetOpCode::HANDLE_BURN:
                     tx_record.type = WalletTxRecord::Type::HandleBurn;
+                    tx_record.address = "@" + payload.handle;
                     break;
+                case assets::AssetOpCode::COLLECTION_CREATE:
+                    tx_record.type = WalletTxRecord::Type::CollectionCreate;
+                    tx_record.address = payload.name;
+                    break;
+                case assets::AssetOpCode::NFT_MINT:
+                    tx_record.type = WalletTxRecord::Type::NftMint;
+                    tx_record.address = payload.name;
+                    break;
+                case assets::AssetOpCode::NFT_TRANSFER:
+                case assets::AssetOpCode::NFT_BURN:
+                case assets::AssetOpCode::NFT_UPDATE_URI: {
+                    tx_record.type = (payload.opcode == assets::AssetOpCode::NFT_TRANSFER)
+                                         ? WalletTxRecord::Type::NftTransfer
+                                         : (payload.opcode == assets::AssetOpCode::NFT_BURN)
+                                               ? WalletTxRecord::Type::NftBurn
+                                               : WalletTxRecord::Type::NftUpdateUri;
+                    assets::NftRecord nft;
+                    if (assets::g_assetdb && assets::g_assetdb->GetNft(payload.nft_id, nft)) {
+                        tx_record.address = nft.name;
+                    } else {
+                        tx_record.address = payload.nft_id.GetHex().substr(0, 16) + "...";
+                    }
+                    break;
+                }
                 default:
                     tx_record.type = WalletTxRecord::Type::Other;
                     break;
             }
-            tx_record.address = "@" + payload.handle;
+            if (tx_record.address.empty() && !payload.handle.empty()) {
+                tx_record.address = "@" + payload.handle;
+            }
             tx_record.debit = (nNet < 0) ? nNet : 0;
             tx_record.credit = (nNet > 0) ? nNet : 0;
             tx_record.involvesWatchAddress = (wtx.IsFromMe(ISMINE_WATCH_ONLY) || wtx.GetCredit(ISMINE_WATCH_ONLY) > 0);

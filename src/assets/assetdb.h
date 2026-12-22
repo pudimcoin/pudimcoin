@@ -45,6 +45,45 @@ struct HandleRecord {
     }
 };
 
+struct CollectionRecord {
+    uint256 collection_id;
+    COutPoint outpoint;
+    CScript creator_script;
+    std::string name;
+    std::string description;
+    uint32_t max_supply{0};
+    uint32_t minted_count{0};
+    int32_t created_height{0};
+    bool active{false};
+
+    SERIALIZE_METHODS(CollectionRecord, obj)
+    {
+        READWRITE(obj.collection_id, obj.outpoint, obj.creator_script, obj.name, obj.description,
+                  obj.max_supply, obj.minted_count, obj.created_height, obj.active);
+    }
+};
+
+struct NftRecord {
+    uint256 nft_id;
+    uint256 collection_id;
+    COutPoint outpoint;
+    CScript owner_script;
+    CScript creator_script;
+    std::string name;
+    std::string description;
+    std::string uri;
+    uint256 content_hash;
+    int32_t minted_height{0};
+    int32_t updated_height{0};
+    bool active{false};
+
+    SERIALIZE_METHODS(NftRecord, obj)
+    {
+        READWRITE(obj.nft_id, obj.collection_id, obj.outpoint, obj.owner_script, obj.creator_script,
+                  obj.name, obj.description, obj.uri, obj.content_hash, obj.minted_height, obj.updated_height, obj.active);
+    }
+};
+
 struct OutPointUndoEntry {
     COutPoint outpoint;
     bool had_prev{false};
@@ -69,12 +108,30 @@ struct OwnerUndoEntry {
     SERIALIZE_METHODS(OwnerUndoEntry, obj) { READWRITE(obj.owner_script, obj.had_prev, obj.prev); }
 };
 
+struct CollectionUndoEntry {
+    uint256 collection_id;
+    bool had_prev{false};
+    CollectionRecord prev;
+
+    SERIALIZE_METHODS(CollectionUndoEntry, obj) { READWRITE(obj.collection_id, obj.had_prev, obj.prev); }
+};
+
+struct NftUndoEntry {
+    uint256 nft_id;
+    bool had_prev{false};
+    NftRecord prev;
+
+    SERIALIZE_METHODS(NftUndoEntry, obj) { READWRITE(obj.nft_id, obj.had_prev, obj.prev); }
+};
+
 struct BlockAssetUndo {
     std::vector<OutPointUndoEntry> outpoints;
     std::vector<HandleUndoEntry> handles;
     std::vector<OwnerUndoEntry> owners;
+    std::vector<CollectionUndoEntry> collections;
+    std::vector<NftUndoEntry> nfts;
 
-    SERIALIZE_METHODS(BlockAssetUndo, obj) { READWRITE(obj.outpoints, obj.handles, obj.owners); }
+    SERIALIZE_METHODS(BlockAssetUndo, obj) { READWRITE(obj.outpoints, obj.handles, obj.owners, obj.collections, obj.nfts); }
 };
 
 class CAssetDB {
@@ -84,6 +141,8 @@ private:
 
     bool ReadOutPointLocked(const COutPoint& outpoint, OutPointAsset& out) const;
     bool ReadHandleLocked(const std::string& handle, HandleRecord& out) const;
+    bool ReadCollectionLocked(const uint256& collection_id, CollectionRecord& out) const;
+    bool ReadNftLocked(const uint256& nft_id, NftRecord& out) const;
 
 public:
     explicit CAssetDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
@@ -96,6 +155,11 @@ public:
     std::vector<HandleRecord> ListHandles(size_t count = 100, size_t skip = 0) const;
     std::vector<HandleRecord> ListHandlesByOwner(const CScript& owner_script) const;
     std::vector<HandleRecord> ListPendingOffers() const;
+
+    bool GetCollection(const uint256& collection_id, CollectionRecord& out) const;
+    std::vector<CollectionRecord> ListCollections(size_t count = 100, size_t skip = 0) const;
+    bool GetNft(const uint256& nft_id, NftRecord& out) const;
+    std::vector<NftRecord> ListNfts(size_t count = 100, size_t skip = 0, const uint256& collection_filter = uint256()) const;
 
     bool CheckTransaction(const CTransaction& tx, std::string& strError) const;
     bool ConnectBlock(const CBlock& block, const uint256& blockHash, int nHeight, bool fJustCheck, std::string& strError);

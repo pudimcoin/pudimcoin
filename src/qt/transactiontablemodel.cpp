@@ -383,6 +383,16 @@ QString TransactionTableModel::formatTxType(const WalletTxRecord *wtx) const
         return tr("Transferência cancelada");
     case WalletTxRecord::HandleBurn:
         return tr("Queima de Handle");
+    case WalletTxRecord::CollectionCreate:
+        return tr("Criação de Coleção");
+    case WalletTxRecord::NftMint:
+        return tr("Criação de NFT");
+    case WalletTxRecord::NftTransfer:
+        return tr("Envio de NFT");
+    case WalletTxRecord::NftBurn:
+        return tr("Queima de NFT");
+    case WalletTxRecord::NftUpdateUri:
+        return tr("Atualização de link NFT");
     default:
         return QString();
     }
@@ -401,14 +411,19 @@ QVariant TransactionTableModel::txAddressDecoration(const WalletTxRecord *wtx) c
     case WalletTxRecord::SendToOther:
         return QIcon(":/icons/tx_output");
     case WalletTxRecord::HandleRegister:
+    case WalletTxRecord::CollectionCreate:
+    case WalletTxRecord::NftMint:
         return QIcon(":/icons/add");
     case WalletTxRecord::HandleTransfer:
+    case WalletTxRecord::NftTransfer:
+    case WalletTxRecord::NftUpdateUri:
         return QIcon(":/icons/tx_inout");
     case WalletTxRecord::HandleAccept:
         return QIcon(":/icons/tx_input");
     case WalletTxRecord::HandleReject:
     case WalletTxRecord::HandleCancel:
     case WalletTxRecord::HandleBurn:
+    case WalletTxRecord::NftBurn:
         return QIcon(":/icons/remove");
     default:
         return QIcon(":/icons/tx_inout");
@@ -441,6 +456,11 @@ QString TransactionTableModel::formatTxToAddress(const WalletTxRecord *wtx, bool
     case WalletTxRecord::HandleReject:
     case WalletTxRecord::HandleCancel:
     case WalletTxRecord::HandleBurn:
+    case WalletTxRecord::CollectionCreate:
+    case WalletTxRecord::NftMint:
+    case WalletTxRecord::NftTransfer:
+    case WalletTxRecord::NftBurn:
+    case WalletTxRecord::NftUpdateUri:
         return QString::fromStdString(wtx->address) + watchAddress;
     default:
         return tr("(n/a)") + watchAddress;
@@ -532,7 +552,10 @@ QString TransactionTableModel::formatTooltip(const WalletTxRecord *rec) const
        rec->type==WalletTxRecord::SendToAddress || rec->type==WalletTxRecord::RecvWithAddress ||
        rec->type==WalletTxRecord::HandleRegister || rec->type==WalletTxRecord::HandleTransfer ||
        rec->type==WalletTxRecord::HandleAccept || rec->type==WalletTxRecord::HandleReject ||
-       rec->type==WalletTxRecord::HandleCancel || rec->type==WalletTxRecord::HandleBurn)
+       rec->type==WalletTxRecord::HandleCancel || rec->type==WalletTxRecord::HandleBurn ||
+       rec->type==WalletTxRecord::CollectionCreate || rec->type==WalletTxRecord::NftMint ||
+       rec->type==WalletTxRecord::NftTransfer || rec->type==WalletTxRecord::NftBurn ||
+       rec->type==WalletTxRecord::NftUpdateUri)
     {
         tooltip += QString(" ") + formatTxToAddress(rec, true);
     }

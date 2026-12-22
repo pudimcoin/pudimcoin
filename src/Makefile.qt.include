@@ -36,6 +36,7 @@ QT_FORMS_UI = \
 
 QT_MOC_CPP = \
   qt/moc_addressbookpage.cpp \
+  qt/moc_nftspage.cpp \
   qt/moc_addresstablemodel.cpp \
   qt/moc_askpassphrasedialog.cpp \
   qt/moc_createwalletdialog.cpp \
@@ -105,6 +106,8 @@ QT_QRC_LOCALE = qt/bitcoin_locale.qrc
 
 BITCOIN_QT_H = \
   qt/addressbookpage.h \
+  qt/nftmedia.h \
+  qt/nftspage.h \
   qt/addresstablemodel.h \
   qt/askpassphrasedialog.h \
   qt/bantablemodel.h \
@@ -242,6 +245,8 @@ BITCOIN_QT_WINDOWS_CPP = qt/winshutdownmonitor.cpp
 
 BITCOIN_QT_WALLET_CPP = \
   qt/addressbookpage.cpp \
+  qt/nftmedia.cpp \
+  qt/nftspage.cpp \
   qt/addresstablemodel.cpp \
   qt/askpassphrasedialog.cpp \
   qt/coincontroldialog.cpp \
@@ -315,6 +320,9 @@ if TARGET_WINDOWS
   pudimcoin_qt_sources += $(BITCOIN_RC)
 endif
 pudimcoin_qt_ldadd = qt/libbitcoinqt.a $(LIBBITCOIN_SERVER)
+if TARGET_WINDOWS
+pudimcoin_qt_ldadd += -lwinhttp
+endif
 if ENABLE_WALLET
 pudimcoin_qt_ldadd += $(LIBBITCOIN_UTIL) $(LIBBITCOIN_WALLET)
 endif

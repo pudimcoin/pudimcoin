@@ -188,6 +188,13 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "getnodeaddresses", 0, "count"},
     { "addpeeraddress", 1, "port"},
     { "stop", 0, "wait" },
+    { "listhandles", 0, "count" },
+    { "listhandles", 1, "skip" },
+    { "createcollection", 2, "max_supply" },
+    { "listcollections", 0, "count" },
+    { "listcollections", 1, "skip" },
+    { "listnfts", 0, "count" },
+    { "listnfts", 1, "skip" },
 };
 // clang-format on
 

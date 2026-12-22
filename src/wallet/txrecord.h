@@ -94,6 +94,11 @@ public:
         HandleReject,
         HandleCancel,
         HandleBurn,
+        CollectionCreate,
+        NftMint,
+        NftTransfer,
+        NftBurn,
+        NftUpdateUri,
     };
 
     Type type{Type::Other};
