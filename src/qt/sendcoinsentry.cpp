@@ -48,6 +48,28 @@ SendCoinsEntry::SendCoinsEntry(const PlatformStyle *_platformStyle, QWidget *par
     // just a label for displaying bitcoin address(es)
     ui->payTo_is->setFont(GUIUtil::fixedPitchFont());
 
+    auto wrapGridLabel = [this](QLabel* label, const QString& text, const QString& tooltip) {
+        int idx = ui->gridLayout->indexOf(label);
+        if (idx < 0) return;
+        int row = 0, col = 0, rs = 1, cs = 1;
+        ui->gridLayout->getItemPosition(idx, &row, &col, &rs, &cs);
+        ui->gridLayout->removeWidget(label);
+        QWidget* box = GUIUtil::createInfoLabel(label, text, tooltip, true, ui->SendCoins);
+        ui->gridLayout->addWidget(box, row, col, rs, cs, Qt::AlignRight | Qt::AlignVCenter);
+    };
+
+    ui->gridLayout->setColumnStretch(0, 0);
+    ui->gridLayout->setColumnStretch(1, 1);
+
+    wrapGridLabel(ui->payToLabel, tr("Para"),
+                  tr("Digite o @handle (ex: @handle) ou o endereço Pudimcoin de quem vai receber."));
+    ui->payTo->setPlaceholderText(tr("Digite um @handle ou endereço Pudimcoin"));
+    wrapGridLabel(ui->labellLabel, tr("Apelido"),
+                  tr("Apelido opcional salvo apenas no seu computador para lembrar deste contato."));
+    ui->addAsLabel->setPlaceholderText(tr("Opcional: apelido para lembrar deste contato"));
+    ui->amountLabel->setText(tr("Valor:"));
+    ui->checkboxSubtractFeeFromAmount->setToolTip(tr("Se marcado, a taxa da rede é descontada do valor acima em vez de ser cobrada à parte."));
+
     // Connect signals
     connect(ui->payAmount, &BitcoinAmountField::valueChanged, this, &SendCoinsEntry::payAmountChanged);
     connect(ui->checkboxSubtractFeeFromAmount, &QCheckBox::toggled, this, &SendCoinsEntry::subtractFeeFromAmountChanged);
@@ -309,13 +331,13 @@ bool SendCoinsEntry::updateLabel(const QString &address)
         return false;
 
     if (address.startsWith('@') && assets::g_assetdb) {
-        const std::string norm = assets::NormalizeNickname(address.toStdString());
-        assets::NicknameRecord rec;
-        if (assets::IsValidNickname(norm) && assets::g_assetdb->GetNickname(norm, rec)) {
+        const std::string norm = assets::NormalizeHandle(address.toStdString());
+        assets::HandleRecord rec;
+        if (assets::IsValidHandle(norm) && assets::g_assetdb->GetHandle(norm, rec)) {
             CTxDestination dest;
             if (ExtractDestination(rec.owner_script, dest)) {
                 const QString resolved = QString::fromStdString(EncodeDestination(dest));
-                ui->payTo->setToolTip(tr("Nickname %1 -> %2").arg(address, resolved));
+                ui->payTo->setToolTip(tr("Handle %1 -> %2").arg(address, resolved));
                 QString associatedLabel = model->getAddressTableModel()->labelForAddress(resolved);
                 if (!associatedLabel.isEmpty()) {
                     ui->addAsLabel->setText(associatedLabel);

@@ -277,13 +277,6 @@ void BitcoinGUI::createActions()
     historyAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_4));
     tabGroup->addAction(historyAction);
 
-    nicknamesAction = new QAction(platformStyle->SingleColorIcon(":/icons/address-book"), tr("&Nicknames"), this);
-    nicknamesAction->setStatusTip(tr("Manage and register @nicknames"));
-    nicknamesAction->setToolTip(nicknamesAction->statusTip());
-    nicknamesAction->setCheckable(true);
-    nicknamesAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_5));
-    tabGroup->addAction(nicknamesAction);
-
 #ifdef ENABLE_WALLET
     // These showNormalIfMinimized are needed because Send Coins and Receive Coins
     // can be triggered from the tray menu, and need to show the GUI to be useful.
@@ -299,8 +292,6 @@ void BitcoinGUI::createActions()
     connect(receiveCoinsMenuAction, &QAction::triggered, this, &BitcoinGUI::gotoReceiveCoinsPage);
     connect(historyAction, &QAction::triggered, [this]{ showNormalIfMinimized(); });
     connect(historyAction, &QAction::triggered, this, &BitcoinGUI::gotoHistoryPage);
-    connect(nicknamesAction, &QAction::triggered, [this]{ showNormalIfMinimized(); });
-    connect(nicknamesAction, &QAction::triggered, this, &BitcoinGUI::gotoNicknamesPage);
 #endif // ENABLE_WALLET
 
     quitAction = new QAction(tr("E&xit"), this);
@@ -345,8 +336,8 @@ void BitcoinGUI::createActions()
 
     usedSendingAddressesAction = new QAction(tr("&Sending addresses"), this);
     usedSendingAddressesAction->setStatusTip(tr("Show the list of used sending addresses and labels"));
-    usedReceivingAddressesAction = new QAction(tr("&Receiving addresses"), this);
-    usedReceivingAddressesAction->setStatusTip(tr("Show the list of used receiving addresses and labels"));
+    usedReceivingAddressesAction = new QAction(tr("&Meus endereços"), this);
+    usedReceivingAddressesAction->setStatusTip(tr("Gerenciar seus endereços de recebimento, endereço principal e @handles"));
 
     openAction = new QAction(tr("Open &URI..."), this);
     openAction->setStatusTip(tr("Open a pudimcoin: URI"));
@@ -559,7 +550,6 @@ void BitcoinGUI::createToolBars()
         toolbar->addAction(sendCoinsAction);
         toolbar->addAction(receiveCoinsAction);
         toolbar->addAction(historyAction);
-        toolbar->addAction(nicknamesAction);
         overviewAction->setChecked(true);
 
 #ifdef ENABLE_WALLET
@@ -747,7 +737,6 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     receiveCoinsAction->setEnabled(enabled);
     receiveCoinsMenuAction->setEnabled(enabled);
     historyAction->setEnabled(enabled);
-    nicknamesAction->setEnabled(enabled);
     encryptWalletAction->setEnabled(enabled);
     backupWalletAction->setEnabled(enabled);
     changePassphraseAction->setEnabled(enabled);
@@ -879,12 +868,6 @@ void BitcoinGUI::gotoHistoryPage()
 {
     historyAction->setChecked(true);
     if (walletFrame) walletFrame->gotoHistoryPage();
-}
-
-void BitcoinGUI::gotoNicknamesPage()
-{
-    nicknamesAction->setChecked(true);
-    if (walletFrame) walletFrame->gotoNicknamesPage();
 }
 
 void BitcoinGUI::gotoReceiveCoinsPage()

@@ -1,5 +1,6 @@
 #include <wallet/txlist.h>
 #include <wallet/wallet.h>
+#include <assets/protocol.h>
 #include <key_io.h>
 
 std::vector<WalletTxRecord> TxList::ListAll(const isminefilter& filter_ismine)
@@ -64,6 +65,44 @@ void TxList::List(std::vector<WalletTxRecord>& tx_records, const CWalletTx& wtx,
 
     if (!IsMine(wtx)) {
         return;
+    }
+
+    if (wtx.tx) {
+        int op_index = -1;
+        assets::AssetPayload payload;
+        std::string parse_err;
+        if (assets::FindAssetOpReturn(*wtx.tx, op_index, payload, parse_err) == assets::ParseStatus::OK) {
+            WalletTxRecord tx_record(&m_wallet, &wtx);
+            switch (payload.opcode) {
+                case assets::AssetOpCode::HANDLE_REGISTER:
+                    tx_record.type = WalletTxRecord::Type::HandleRegister;
+                    break;
+                case assets::AssetOpCode::HANDLE_TRANSFER:
+                    tx_record.type = WalletTxRecord::Type::HandleTransfer;
+                    break;
+                case assets::AssetOpCode::HANDLE_ACCEPT:
+                    tx_record.type = WalletTxRecord::Type::HandleAccept;
+                    break;
+                case assets::AssetOpCode::HANDLE_REJECT:
+                    tx_record.type = WalletTxRecord::Type::HandleReject;
+                    break;
+                case assets::AssetOpCode::HANDLE_CANCEL:
+                    tx_record.type = WalletTxRecord::Type::HandleCancel;
+                    break;
+                case assets::AssetOpCode::HANDLE_BURN:
+                    tx_record.type = WalletTxRecord::Type::HandleBurn;
+                    break;
+                default:
+                    tx_record.type = WalletTxRecord::Type::Other;
+                    break;
+            }
+            tx_record.address = "@" + payload.handle;
+            tx_record.debit = (nNet < 0) ? nNet : 0;
+            tx_record.credit = (nNet > 0) ? nNet : 0;
+            tx_record.involvesWatchAddress = (wtx.IsFromMe(ISMINE_WATCH_ONLY) || wtx.GetCredit(ISMINE_WATCH_ONLY) > 0);
+            tx_records.push_back(std::move(tx_record));
+            return;
+        }
     }
 
     if (nNet > 0 || wtx.IsCoinBase() || wtx.IsHogEx()) {

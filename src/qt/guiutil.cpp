@@ -40,6 +40,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QList>
@@ -928,6 +929,60 @@ void PopupMenu(QMenu* menu, const QPoint& point, QAction* at_action)
     // The qminimal plugin does not provide window system integration.
     if (QApplication::platformName() == "minimal") return;
     menu->popup(point, at_action);
+}
+
+QLabel* createInfoBadge(const QString& tooltip, QWidget* parent)
+{
+    QLabel* badge = new QLabel(parent);
+    badge->setPixmap(QPixmap(":/icons/info").scaled(12, 12, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    badge->setFixedSize(12, 12);
+    badge->setAlignment(Qt::AlignCenter);
+    badge->setCursor(Qt::WhatsThisCursor);
+    badge->setToolTip(tooltip);
+    return badge;
+}
+
+QWidget* createInfoLabel(QLabel* baseLabel, const QString& textWithoutColon, const QString& tooltip, bool withColon, QWidget* parent)
+{
+    QWidget* box = new QWidget(parent);
+    box->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    QHBoxLayout* h = new QHBoxLayout(box);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(0);
+
+    baseLabel->setParent(box);
+    baseLabel->setText(textWithoutColon);
+    baseLabel->setToolTip(tooltip);
+    baseLabel->setContentsMargins(0, 0, 0, 0);
+    baseLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+
+    h->addWidget(baseLabel, 0, Qt::AlignVCenter);
+    h->addSpacing(2);
+    h->addWidget(createInfoBadge(tooltip, box), 0, Qt::AlignVCenter);
+
+    if (withColon) {
+        QLabel* colon = new QLabel(QStringLiteral(":"), box);
+        colon->setFont(baseLabel->font());
+        colon->setStyleSheet(baseLabel->styleSheet());
+        colon->setToolTip(tooltip);
+        colon->setContentsMargins(0, 0, 0, 0);
+        colon->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+        h->addSpacing(1);
+        h->addWidget(colon, 0, Qt::AlignVCenter);
+    }
+
+    return box;
+}
+
+QWidget* createInfoLabel(const QString& textWithoutColon, const QString& tooltip, bool withColon, bool bold, QWidget* parent)
+{
+    QLabel* label = new QLabel(textWithoutColon, parent);
+    if (bold) {
+        QFont f = label->font();
+        f.setBold(true);
+        label->setFont(f);
+    }
+    return createInfoLabel(label, textWithoutColon, tooltip, withColon, parent);
 }
 
 } // namespace GUIUtil

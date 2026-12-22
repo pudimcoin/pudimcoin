@@ -88,6 +88,12 @@ TransactionView::TransactionView(const PlatformStyle *platformStyle, QWidget *pa
                                   TransactionFilterProxy::TYPE(WalletTxRecord::SendToOther));
     typeWidget->addItem(tr("To yourself"), TransactionFilterProxy::TYPE(WalletTxRecord::SendToSelf));
     typeWidget->addItem(tr("Mined"), TransactionFilterProxy::TYPE(WalletTxRecord::Generated));
+    typeWidget->addItem(tr("Handles"), TransactionFilterProxy::TYPE(WalletTxRecord::HandleRegister) |
+                                         TransactionFilterProxy::TYPE(WalletTxRecord::HandleTransfer) |
+                                         TransactionFilterProxy::TYPE(WalletTxRecord::HandleAccept) |
+                                         TransactionFilterProxy::TYPE(WalletTxRecord::HandleReject) |
+                                         TransactionFilterProxy::TYPE(WalletTxRecord::HandleCancel) |
+                                         TransactionFilterProxy::TYPE(WalletTxRecord::HandleBurn));
     typeWidget->addItem(tr("Other"), TransactionFilterProxy::TYPE(WalletTxRecord::Other));
 
     hlayout->addWidget(typeWidget);

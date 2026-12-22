@@ -408,9 +408,9 @@ void ParseRecipients(const UniValue& address_amounts, const UniValue& subtract_f
             if (!assets::g_assetdb) {
                 throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
             }
-            assets::NicknameRecord rec;
-            if (!assets::g_assetdb->GetNickname(address, rec) || !ExtractDestination(rec.owner_script, dest)) {
-                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Nickname not found: ") + address);
+            assets::HandleRecord rec;
+            if (!assets::g_assetdb->GetHandle(address, rec) || !ExtractDestination(rec.owner_script, dest)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Handle not found: ") + address);
             }
         } else {
             dest = DecodeDestination(address);
@@ -4751,25 +4751,25 @@ RPCHelpMan removeprunedfunds();
 RPCHelpMan importmulti();
 RPCHelpMan importdescriptors();
 
-static RPCHelpMan registernickname()
+static RPCHelpMan registerhandle()
 {
-    return RPCHelpMan{"registernickname",
-        "\nRegister a unique Pudimcoin @nickname on-chain (burns 50 PUDIM).\n" + HELP_REQUIRING_PASSPHRASE,
+    return RPCHelpMan{"registerhandle",
+        "\nRegister a unique Pudimcoin @handle on-chain (burns 50 PUDIM).\n" + HELP_REQUIRING_PASSPHRASE,
         {
-            {"nickname", RPCArg::Type::STR, RPCArg::Optional::NO, "Nickname to register (3-30 chars: a-z, 0-9, _, -, .)."},
+            {"handle", RPCArg::Type::STR, RPCArg::Optional::NO, "Handle to register (3-30 chars: a-z, 0-9, _, -, .)."},
             {"address", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Optional owner address (defaults to a new wallet address)."},
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "",
             {
-                {RPCResult::Type::STR, "nickname", "Registered @nickname"},
+                {RPCResult::Type::STR, "handle", "Registered @handle"},
                 {RPCResult::Type::STR, "address", "Owner address"},
                 {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
                 {RPCResult::Type::STR_AMOUNT, "burn_fee", "Amount burned in PUDIM"},
             }
         },
         RPCExamples{
-            HelpExampleCli("registernickname", "\"@rafael\"")
+            HelpExampleCli("registerhandle", "\"@rafael\"")
         },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
         {
@@ -4787,12 +4787,23 @@ static RPCHelpMan registernickname()
                 throw JSONRPCError(RPC_WALLET_ERROR, "Error: Private keys are disabled for this wallet");
             }
 
-            const std::string norm = assets::NormalizeNickname(request.params[0].get_str());
-            if (!assets::IsValidNickname(norm)) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid nickname format (3-30 chars: a-z, 0-9, _, -, .)");
+            const std::string norm = assets::NormalizeHandle(request.params[0].get_str());
+            if (!assets::IsValidHandle(norm)) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid handle format (3-30 chars: a-z, 0-9, _, -, .)");
             }
-            if (assets::g_assetdb->NicknameExists(norm)) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, "Nickname already registered");
+            if (assets::g_assetdb->HandleExists(norm)) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Handle already registered");
+            }
+            for (const auto& entry : pwallet->mapWallet) {
+                const CWalletTx& wtx = entry.second;
+                if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                int op_idx = -1;
+                assets::AssetPayload p;
+                std::string perr;
+                if (assets::FindAssetOpReturn(*wtx.tx, op_idx, p, perr) == assets::ParseStatus::OK &&
+                    p.opcode == assets::AssetOpCode::HANDLE_REGISTER && p.handle == norm) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Handle registration is already pending confirmation");
+                }
             }
 
             CTxDestination dest;
@@ -4801,6 +4812,23 @@ static RPCHelpMan registernickname()
                 if (!IsValidDestination(dest)) {
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Pudimcoin address");
                 }
+                const CScript dest_script = GetScriptForDestination(dest);
+                std::string existing_handle;
+                if (assets::g_assetdb->OwnerHasHandle(dest_script, existing_handle)) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Address already owns handle @" + existing_handle);
+                }
+                for (const auto& entry : pwallet->mapWallet) {
+                    const CWalletTx& wtx = entry.second;
+                    if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                    int op_idx = -1;
+                    assets::AssetPayload p;
+                    std::string perr;
+                    if (assets::FindAssetOpReturn(*wtx.tx, op_idx, p, perr) == assets::ParseStatus::OK &&
+                        (p.opcode == assets::AssetOpCode::HANDLE_REGISTER || p.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&
+                        wtx.tx->vout.size() >= 2 && wtx.tx->vout[1].scriptPubKey == dest_script) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Address already has a pending handle confirmation");
+                    }
+                }
             } else {
                 std::string err;
                 if (!pwallet->GetNewDestination(pwallet->m_default_address_type, "@" + norm, dest, err)) {
@@ -4808,9 +4836,9 @@ static RPCHelpMan registernickname()
                 }
             }
 
-            const CScript op_return = assets::BuildNicknameOpReturn(assets::AssetOpCode::NICK_REGISTER, norm);
+            const CScript op_return = assets::BuildHandleOpReturn(assets::AssetOpCode::HANDLE_REGISTER, norm);
             std::vector<CRecipient> recipients;
-            recipients.push_back({DestinationAddr(op_return), assets::NICKNAME_BURN_FEE, false});
+            recipients.push_back({DestinationAddr(op_return), assets::HANDLE_BURN_FEE, false});
             recipients.push_back({DestinationAddr(dest), assets::ASSET_UTXO_VALUE, false});
 
             CCoinControl coin_control;
@@ -4827,33 +4855,33 @@ static RPCHelpMan registernickname()
             pwallet->CommitTransaction(tx, std::move(map_value), {});
 
             UniValue res(UniValue::VOBJ);
-            res.pushKV("nickname", "@" + norm);
+            res.pushKV("handle", "@" + norm);
             res.pushKV("address", EncodeDestination(dest));
             res.pushKV("txid", tx->GetHash().GetHex());
-            res.pushKV("burn_fee", ValueFromAmount(assets::NICKNAME_BURN_FEE));
+            res.pushKV("burn_fee", ValueFromAmount(assets::HANDLE_BURN_FEE));
             return res;
         },
     };
 }
 
-static RPCHelpMan transfernickname()
+static RPCHelpMan transferhandle()
 {
-    return RPCHelpMan{"transfernickname",
-        "\nTransfer ownership of a @nickname you own to another address (or update your receiving address).\n" + HELP_REQUIRING_PASSPHRASE,
+    return RPCHelpMan{"transferhandle",
+        "\nTransfer ownership of a @handle you own to another address (or update your receiving address).\n" + HELP_REQUIRING_PASSPHRASE,
         {
-            {"nickname", RPCArg::Type::STR, RPCArg::Optional::NO, "The @nickname to transfer."},
-            {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "Destination Pudimcoin address or @nickname."},
+            {"handle", RPCArg::Type::STR, RPCArg::Optional::NO, "The @handle to transfer."},
+            {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "Destination Pudimcoin address or @handle."},
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "",
             {
-                {RPCResult::Type::STR, "nickname", "Transferred @nickname"},
+                {RPCResult::Type::STR, "handle", "Transferred @handle"},
                 {RPCResult::Type::STR, "address", "New owner address"},
                 {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
             }
         },
         RPCExamples{
-            HelpExampleCli("transfernickname", "\"@rafael\" \"" + EXAMPLE_ADDRESS[0] + "\"")
+            HelpExampleCli("transferhandle", "\"@rafael\" \"" + EXAMPLE_ADDRESS[0] + "\"")
         },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
         {
@@ -4868,18 +4896,31 @@ static RPCHelpMan transfernickname()
             LOCK(pwallet->cs_wallet);
             EnsureWalletIsUnlocked(pwallet);
 
-            const std::string norm = assets::NormalizeNickname(request.params[0].get_str());
-            assets::NicknameRecord rec;
-            if (!assets::g_assetdb->GetNickname(norm, rec)) {
-                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Nickname not found or inactive");
+            const std::string norm = assets::NormalizeHandle(request.params[0].get_str());
+            assets::HandleRecord rec;
+            if (!assets::g_assetdb->GetHandle(norm, rec)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Handle not found or inactive");
+            }
+            if (rec.has_offer) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "A transfer offer is already pending for this handle; cancel it first");
+            }
+            for (const auto& entry : pwallet->mapWallet) {
+                const CWalletTx& wtx = entry.second;
+                if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                int op_idx = -1;
+                assets::AssetPayload p;
+                std::string perr;
+                if (assets::FindAssetOpReturn(*wtx.tx, op_idx, p, perr) == assets::ParseStatus::OK && p.handle == norm) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Another operation for this handle is already pending confirmation");
+                }
             }
 
             const std::string dest_str = request.params[1].get_str();
             CTxDestination dest;
             if (!dest_str.empty() && dest_str[0] == '@') {
-                assets::NicknameRecord dest_rec;
-                if (!assets::g_assetdb->GetNickname(dest_str, dest_rec) || !ExtractDestination(dest_rec.owner_script, dest)) {
-                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Destination nickname not found");
+                assets::HandleRecord dest_rec;
+                if (!assets::g_assetdb->GetHandle(dest_str, dest_rec) || !ExtractDestination(dest_rec.owner_script, dest)) {
+                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Destination handle not found");
                 }
             } else {
                 dest = DecodeDestination(dest_str);
@@ -4887,10 +4928,14 @@ static RPCHelpMan transfernickname()
             if (!IsValidDestination(dest)) {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid destination address");
             }
+            if (GetScriptForDestination(dest) == rec.owner_script) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Destination address already owns this handle");
+            }
 
-            const CScript op_return = assets::BuildNicknameOpReturn(assets::AssetOpCode::NICK_TRANSFER, norm);
+            const CScript op_return = assets::BuildHandleOpReturn(assets::AssetOpCode::HANDLE_TRANSFER, norm);
             std::vector<CRecipient> recipients;
             recipients.push_back({DestinationAddr(op_return), 0, false});
+            recipients.push_back({DestinationAddr(rec.owner_script), assets::ASSET_UTXO_VALUE, false});
             recipients.push_back({DestinationAddr(dest), assets::ASSET_UTXO_VALUE, false});
 
             CCoinControl coin_control;
@@ -4898,7 +4943,7 @@ static RPCHelpMan transfernickname()
             coin_control.fAllowOtherInputs = true;
 
             CAmount nFeeRequired = 0;
-            int nChangePosRet = 2;
+            int nChangePosRet = 3;
             bilingual_str error;
             CTransactionRef tx;
             FeeCalculation fee_calc_out;
@@ -4906,11 +4951,11 @@ static RPCHelpMan transfernickname()
                 throw JSONRPCError(RPC_WALLET_ERROR, error.original);
             }
             mapValue_t map_value;
-            map_value["comment"] = "Transfer @" + norm;
+            map_value["comment"] = "Transfer offer @" + norm;
             pwallet->CommitTransaction(tx, std::move(map_value), {});
 
             UniValue res(UniValue::VOBJ);
-            res.pushKV("nickname", "@" + norm);
+            res.pushKV("handle", "@" + norm);
             res.pushKV("address", EncodeDestination(dest));
             res.pushKV("txid", tx->GetHash().GetHex());
             return res;
@@ -4918,22 +4963,22 @@ static RPCHelpMan transfernickname()
     };
 }
 
-static RPCHelpMan burnnickname()
+static RPCHelpMan burnhandle()
 {
-    return RPCHelpMan{"burnnickname",
-        "\nPermanently burn a @nickname you own.\n" + HELP_REQUIRING_PASSPHRASE,
+    return RPCHelpMan{"burnhandle",
+        "\nPermanently burn a @handle you own.\n" + HELP_REQUIRING_PASSPHRASE,
         {
-            {"nickname", RPCArg::Type::STR, RPCArg::Optional::NO, "The @nickname to burn."},
+            {"handle", RPCArg::Type::STR, RPCArg::Optional::NO, "The @handle to burn."},
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "",
             {
-                {RPCResult::Type::STR, "nickname", "Burned @nickname"},
+                {RPCResult::Type::STR, "handle", "Burned @handle"},
                 {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
             }
         },
         RPCExamples{
-            HelpExampleCli("burnnickname", "\"@rafael\"")
+            HelpExampleCli("burnhandle", "\"@rafael\"")
         },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
         {
@@ -4948,13 +4993,26 @@ static RPCHelpMan burnnickname()
             LOCK(pwallet->cs_wallet);
             EnsureWalletIsUnlocked(pwallet);
 
-            const std::string norm = assets::NormalizeNickname(request.params[0].get_str());
-            assets::NicknameRecord rec;
-            if (!assets::g_assetdb->GetNickname(norm, rec)) {
-                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Nickname not found or inactive");
+            const std::string norm = assets::NormalizeHandle(request.params[0].get_str());
+            assets::HandleRecord rec;
+            if (!assets::g_assetdb->GetHandle(norm, rec)) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Handle not found or inactive");
+            }
+            if (rec.has_offer) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Cancel the pending transfer offer before burning this handle");
+            }
+            for (const auto& entry : pwallet->mapWallet) {
+                const CWalletTx& wtx = entry.second;
+                if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                int op_idx = -1;
+                assets::AssetPayload p;
+                std::string perr;
+                if (assets::FindAssetOpReturn(*wtx.tx, op_idx, p, perr) == assets::ParseStatus::OK && p.handle == norm) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Another operation for this handle is already pending confirmation");
+                }
             }
 
-            const CScript op_return = assets::BuildNicknameOpReturn(assets::AssetOpCode::NICK_BURN, norm);
+            const CScript op_return = assets::BuildHandleOpReturn(assets::AssetOpCode::HANDLE_BURN, norm);
             std::vector<CRecipient> recipients;
             recipients.push_back({DestinationAddr(op_return), 0, false});
 
@@ -4975,34 +5033,296 @@ static RPCHelpMan burnnickname()
             pwallet->CommitTransaction(tx, std::move(map_value), {});
 
             UniValue res(UniValue::VOBJ);
-            res.pushKV("nickname", "@" + norm);
+            res.pushKV("handle", "@" + norm);
             res.pushKV("txid", tx->GetHash().GetHex());
             return res;
         },
     };
 }
 
-static RPCHelpMan listmynicknames()
+static RPCHelpMan accepthandle()
 {
-    return RPCHelpMan{"listmynicknames",
-        "\nList active @nicknames owned by this wallet.\n",
+    return RPCHelpMan{"accepthandle",
+        "\nAccept an incoming @handle transfer offer.\n" + HELP_REQUIRING_PASSPHRASE,
+        {
+            {"handle", RPCArg::Type::STR, RPCArg::Optional::NO, "The @handle to accept."},
+            {"address", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Optional receiving address in this wallet that does not already own a handle."},
+        },
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::STR, "handle", "Accepted @handle"},
+                {RPCResult::Type::STR, "address", "New owner address"},
+                {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("accepthandle", "\"@handle\"")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            EnsureWalletIsUnlocked(pwallet);
+
+            const std::string norm = assets::NormalizeHandle(request.params[0].get_str());
+            assets::HandleRecord rec;
+            if (!assets::g_assetdb->GetHandle(norm, rec) || !rec.has_offer) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "No pending transfer offer for this handle");
+            }
+            for (const auto& entry : pwallet->mapWallet) {
+                const CWalletTx& wtx = entry.second;
+                if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                int op_idx = -1;
+                assets::AssetPayload p;
+                std::string perr;
+                if (assets::FindAssetOpReturn(*wtx.tx, op_idx, p, perr) == assets::ParseStatus::OK && p.handle == norm) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Another operation for this handle is already pending confirmation");
+                }
+            }
+
+            CTxDestination dest;
+            if (!request.params[1].isNull() && !request.params[1].get_str().empty()) {
+                dest = DecodeDestination(request.params[1].get_str());
+                if (!IsValidDestination(dest)) {
+                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Pudimcoin address");
+                }
+                const CScript dest_script = GetScriptForDestination(dest);
+                std::string existing_handle;
+                if (dest_script != rec.owner_script &&
+                    assets::g_assetdb->OwnerHasHandle(dest_script, existing_handle)) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Selected address already owns handle @" + existing_handle);
+                }
+                for (const auto& entry : pwallet->mapWallet) {
+                    const CWalletTx& wtx = entry.second;
+                    if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                    int op_idx = -1;
+                    assets::AssetPayload p;
+                    std::string perr;
+                    if (assets::FindAssetOpReturn(*wtx.tx, op_idx, p, perr) == assets::ParseStatus::OK &&
+                        (p.opcode == assets::AssetOpCode::HANDLE_REGISTER || p.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&
+                        wtx.tx->vout.size() >= 2 && wtx.tx->vout[1].scriptPubKey == dest_script) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, "Selected address already has a pending handle confirmation");
+                    }
+                }
+            } else {
+                std::string existing_handle;
+                if (ExtractDestination(rec.pending_target, dest) && IsValidDestination(dest) &&
+                    (rec.pending_target == rec.owner_script || !assets::g_assetdb->OwnerHasHandle(rec.pending_target, existing_handle))) {
+                } else {
+                    std::string err;
+                    if (!pwallet->GetNewDestination(pwallet->m_default_address_type, "@" + norm, dest, err)) {
+                        throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, err);
+                    }
+                }
+            }
+
+            const CScript op_return = assets::BuildHandleOpReturn(assets::AssetOpCode::HANDLE_ACCEPT, norm);
+            std::vector<CRecipient> recipients;
+            recipients.push_back({DestinationAddr(op_return), 0, false});
+            recipients.push_back({DestinationAddr(dest), assets::ASSET_UTXO_VALUE, false});
+
+            CCoinControl coin_control;
+            coin_control.Select(rec.offer_outpoint);
+            coin_control.fAllowOtherInputs = true;
+
+            CAmount nFeeRequired = 0;
+            int nChangePosRet = 2;
+            bilingual_str error;
+            CTransactionRef tx;
+            FeeCalculation fee_calc_out;
+            if (!pwallet->CreateTransaction(recipients, tx, nFeeRequired, nChangePosRet, error, coin_control, fee_calc_out, true)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, error.original);
+            }
+            mapValue_t map_value;
+            map_value["comment"] = "Accept @" + norm;
+            pwallet->CommitTransaction(tx, std::move(map_value), {});
+
+            UniValue res(UniValue::VOBJ);
+            res.pushKV("handle", "@" + norm);
+            res.pushKV("address", EncodeDestination(dest));
+            res.pushKV("txid", tx->GetHash().GetHex());
+            return res;
+        },
+    };
+}
+
+static RPCHelpMan rejecthandle()
+{
+    return RPCHelpMan{"rejecthandle",
+        "\nReject an incoming @handle transfer offer.\n" + HELP_REQUIRING_PASSPHRASE,
+        {
+            {"handle", RPCArg::Type::STR, RPCArg::Optional::NO, "The @handle offer to reject."},
+        },
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::STR, "handle", "Rejected @handle"},
+                {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("rejecthandle", "\"@handle\"")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            EnsureWalletIsUnlocked(pwallet);
+
+            const std::string norm = assets::NormalizeHandle(request.params[0].get_str());
+            assets::HandleRecord rec;
+            if (!assets::g_assetdb->GetHandle(norm, rec) || !rec.has_offer) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "No pending transfer offer for this handle");
+            }
+            for (const auto& entry : pwallet->mapWallet) {
+                const CWalletTx& wtx = entry.second;
+                if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                int op_idx = -1;
+                assets::AssetPayload p;
+                std::string perr;
+                if (assets::FindAssetOpReturn(*wtx.tx, op_idx, p, perr) == assets::ParseStatus::OK && p.handle == norm) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Another operation for this handle is already pending confirmation");
+                }
+            }
+
+            const CScript op_return = assets::BuildHandleOpReturn(assets::AssetOpCode::HANDLE_REJECT, norm);
+            std::vector<CRecipient> recipients;
+            recipients.push_back({DestinationAddr(op_return), 0, false});
+
+            CCoinControl coin_control;
+            coin_control.Select(rec.offer_outpoint);
+            coin_control.fAllowOtherInputs = true;
+
+            CAmount nFeeRequired = 0;
+            int nChangePosRet = 1;
+            bilingual_str error;
+            CTransactionRef tx;
+            FeeCalculation fee_calc_out;
+            if (!pwallet->CreateTransaction(recipients, tx, nFeeRequired, nChangePosRet, error, coin_control, fee_calc_out, true)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, error.original);
+            }
+            mapValue_t map_value;
+            map_value["comment"] = "Reject @" + norm;
+            pwallet->CommitTransaction(tx, std::move(map_value), {});
+
+            UniValue res(UniValue::VOBJ);
+            res.pushKV("handle", "@" + norm);
+            res.pushKV("txid", tx->GetHash().GetHex());
+            return res;
+        },
+    };
+}
+
+static RPCHelpMan cancelhandletransfer()
+{
+    return RPCHelpMan{"cancelhandletransfer",
+        "\nCancel an outgoing @handle transfer offer you created.\n" + HELP_REQUIRING_PASSPHRASE,
+        {
+            {"handle", RPCArg::Type::STR, RPCArg::Optional::NO, "The @handle whose pending offer should be canceled."},
+        },
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::STR, "handle", "Canceled @handle"},
+                {RPCResult::Type::STR_HEX, "txid", "Transaction ID"},
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("cancelhandletransfer", "\"@handle\"")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            EnsureWalletIsUnlocked(pwallet);
+
+            const std::string norm = assets::NormalizeHandle(request.params[0].get_str());
+            assets::HandleRecord rec;
+            if (!assets::g_assetdb->GetHandle(norm, rec) || !rec.has_offer) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "No pending transfer offer for this handle");
+            }
+            for (const auto& entry : pwallet->mapWallet) {
+                const CWalletTx& wtx = entry.second;
+                if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+                int op_idx = -1;
+                assets::AssetPayload p;
+                std::string perr;
+                if (assets::FindAssetOpReturn(*wtx.tx, op_idx, p, perr) == assets::ParseStatus::OK && p.handle == norm) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "Another operation for this handle is already pending confirmation");
+                }
+            }
+
+            const CScript op_return = assets::BuildHandleOpReturn(assets::AssetOpCode::HANDLE_CANCEL, norm);
+            std::vector<CRecipient> recipients;
+            recipients.push_back({DestinationAddr(op_return), 0, false});
+            recipients.push_back({DestinationAddr(rec.owner_script), assets::ASSET_UTXO_VALUE, false});
+
+            CCoinControl coin_control;
+            coin_control.Select(rec.outpoint);
+            coin_control.fAllowOtherInputs = true;
+
+            CAmount nFeeRequired = 0;
+            int nChangePosRet = 2;
+            bilingual_str error;
+            CTransactionRef tx;
+            FeeCalculation fee_calc_out;
+            if (!pwallet->CreateTransaction(recipients, tx, nFeeRequired, nChangePosRet, error, coin_control, fee_calc_out, true)) {
+                throw JSONRPCError(RPC_WALLET_ERROR, error.original);
+            }
+            mapValue_t map_value;
+            map_value["comment"] = "Cancel transfer @" + norm;
+            pwallet->CommitTransaction(tx, std::move(map_value), {});
+
+            UniValue res(UniValue::VOBJ);
+            res.pushKV("handle", "@" + norm);
+            res.pushKV("txid", tx->GetHash().GetHex());
+            return res;
+        },
+    };
+}
+
+static RPCHelpMan listhandleoffers()
+{
+    return RPCHelpMan{"listhandleoffers",
+        "\nList pending incoming and outgoing @handle transfer offers involving this wallet.\n",
         {},
         RPCResult{
             RPCResult::Type::ARR, "", "",
             {
                 {RPCResult::Type::OBJ, "", "",
                     {
-                        {RPCResult::Type::STR, "nickname", "Formatted @nickname"},
-                        {RPCResult::Type::STR, "address", "Owner address"},
-                        {RPCResult::Type::STR_HEX, "txid", "Asset UTXO txid"},
-                        {RPCResult::Type::NUM, "vout", "Asset UTXO vout"},
-                        {RPCResult::Type::NUM, "registered_height", "Registration block height"},
+                        {RPCResult::Type::STR, "handle", "Formatted @handle"},
+                        {RPCResult::Type::STR, "direction", "incoming or outgoing"},
+                        {RPCResult::Type::STR, "from_address", "Current owner address"},
+                        {RPCResult::Type::STR, "to_address", "Invited recipient address"},
                     }
                 }
             }
         },
         RPCExamples{
-            HelpExampleCli("listmynicknames", "")
+            HelpExampleCli("listhandleoffers", "")
         },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
         {
@@ -5016,11 +5336,76 @@ static RPCHelpMan listmynicknames()
 
             LOCK(pwallet->cs_wallet);
             UniValue arr(UniValue::VARR);
-            for (const auto& rec : assets::g_assetdb->ListNicknames(10000, 0)) {
+            for (const auto& rec : assets::g_assetdb->ListPendingOffers()) {
+                const bool is_outgoing = (pwallet->IsMine(DestinationAddr(rec.owner_script)) != ISMINE_NO);
+                const bool is_incoming = (pwallet->IsMine(DestinationAddr(rec.pending_target)) != ISMINE_NO);
+                if (!is_outgoing && !is_incoming) continue;
+
+                CTxDestination from_dest, to_dest;
+                const std::string from_addr = ExtractDestination(rec.owner_script, from_dest) ? EncodeDestination(from_dest) : "";
+                const std::string to_addr = ExtractDestination(rec.pending_target, to_dest) ? EncodeDestination(to_dest) : "";
+
+                if (is_incoming) {
+                    UniValue obj(UniValue::VOBJ);
+                    obj.pushKV("handle", "@" + rec.handle);
+                    obj.pushKV("direction", "incoming");
+                    obj.pushKV("from_address", from_addr);
+                    obj.pushKV("to_address", to_addr);
+                    arr.push_back(std::move(obj));
+                }
+                if (is_outgoing) {
+                    UniValue obj(UniValue::VOBJ);
+                    obj.pushKV("handle", "@" + rec.handle);
+                    obj.pushKV("direction", "outgoing");
+                    obj.pushKV("from_address", from_addr);
+                    obj.pushKV("to_address", to_addr);
+                    arr.push_back(std::move(obj));
+                }
+            }
+            return arr;
+        },
+    };
+}
+
+static RPCHelpMan listmyhandles()
+{
+    return RPCHelpMan{"listmyhandles",
+        "\nList active @handles owned by this wallet.\n",
+        {},
+        RPCResult{
+            RPCResult::Type::ARR, "", "",
+            {
+                {RPCResult::Type::OBJ, "", "",
+                    {
+                        {RPCResult::Type::STR, "handle", "Formatted @handle"},
+                        {RPCResult::Type::STR, "address", "Owner address"},
+                        {RPCResult::Type::STR_HEX, "txid", "Asset UTXO txid"},
+                        {RPCResult::Type::NUM, "vout", "Asset UTXO vout"},
+                        {RPCResult::Type::NUM, "registered_height", "Registration block height"},
+                    }
+                }
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("listmyhandles", "")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+        {
+            if (!assets::g_assetdb) {
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset database is not initialized");
+            }
+            std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return NullUniValue;
+            CWallet* const pwallet = wallet.get();
+            pwallet->BlockUntilSyncedToCurrentChain();
+
+            LOCK(pwallet->cs_wallet);
+            UniValue arr(UniValue::VARR);
+            for (const auto& rec : assets::g_assetdb->ListHandles(10000, 0)) {
                 if (pwallet->IsMine(DestinationAddr(rec.owner_script)) != ISMINE_NO) {
                     CTxDestination dest;
                     UniValue obj(UniValue::VOBJ);
-                    obj.pushKV("nickname", "@" + rec.nickname);
+                    obj.pushKV("handle", "@" + rec.handle);
                     obj.pushKV("address", ExtractDestination(rec.owner_script, dest) ? EncodeDestination(dest) : "");
                     obj.pushKV("txid", rec.outpoint.hash.GetHex());
                     obj.pushKV("vout", static_cast<int>(rec.outpoint.n));
@@ -5045,10 +5430,14 @@ static const CRPCCommand commands[] =
     { "wallet",             "addmultisigaddress",               &addmultisigaddress,            {"nrequired","keys","label","address_type"} },
     { "wallet",             "backupwallet",                     &backupwallet,                  {"destination"} },
     { "wallet",             "bumpfee",                          &bumpfee,                       {"txid", "options"} },
-    { "wallet",             "burnnickname",                     &burnnickname,                  {"nickname"} },
-    { "wallet",             "listmynicknames",                  &listmynicknames,               {} },
-    { "wallet",             "registernickname",                 &registernickname,              {"nickname", "address"} },
-    { "wallet",             "transfernickname",                 &transfernickname,              {"nickname", "address"} },
+    { "wallet",             "accepthandle",                   &accepthandle,                {"handle", "address"} },
+    { "wallet",             "burnhandle",                     &burnhandle,                  {"handle"} },
+    { "wallet",             "cancelhandletransfer",           &cancelhandletransfer,        {"handle"} },
+    { "wallet",             "listmyhandles",                  &listmyhandles,               {} },
+    { "wallet",             "listhandleoffers",               &listhandleoffers,            {} },
+    { "wallet",             "registerhandle",                 &registerhandle,              {"handle", "address"} },
+    { "wallet",             "rejecthandle",                   &rejecthandle,                {"handle"} },
+    { "wallet",             "transferhandle",                 &transferhandle,              {"handle", "address"} },
     { "wallet",             "psbtbumpfee",                      &psbtbumpfee,                   {"txid", "options"} },
     { "wallet",             "createwallet",                     &createwallet,                  {"wallet_name", "disable_private_keys", "blank", "passphrase", "avoid_reuse", "descriptors", "load_on_startup"} },
     { "wallet",             "dumpprivkey",                      &dumpprivkey,                   {"address"}  },

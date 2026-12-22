@@ -158,6 +158,12 @@ std::string WalletTxRecord::GetType() const
         case RecvWithAddress: return "RecvWithAddress";
         case RecvFromOther: return "RecvFromOther";
         case SendToSelf: return "SendToSelf";
+        case HandleRegister: return "HandleRegister";
+        case HandleTransfer: return "HandleTransfer";
+        case HandleAccept: return "HandleAccept";
+        case HandleReject: return "HandleReject";
+        case HandleCancel: return "HandleCancel";
+        case HandleBurn: return "HandleBurn";
     }
 
     assert(false);

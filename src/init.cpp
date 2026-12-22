@@ -1775,6 +1775,20 @@ bool AppInitMain(const util::Ref& context, NodeContext& node, interfaces::BlockA
                             failed_verification = true;
                             break;
                         }
+
+                        if (&::ChainstateActive() == chainstate && assets::g_assetdb && chainstate->m_chain.Tip()) {
+                            std::string asset_err;
+                            if (!assets::g_assetdb->ReconcileWithChain(
+                                    chainstate->m_chain.Height(),
+                                    [&](int h) { return chainstate->m_chain[h]->GetBlockHash(); },
+                                    [&](int h, CBlock& blk) { return ReadBlockFromDisk(blk, chainstate->m_chain[h], chainparams.GetConsensus()); },
+                                    asset_err)) {
+                                LogPrintf("ERROR: AssetDB ReconcileWithChain failed: %s\n", asset_err);
+                                strLoadError = _("Corrupted block database detected");
+                                failed_verification = true;
+                                break;
+                            }
+                        }
                     }
                 }
             } catch (const std::exception& e) {

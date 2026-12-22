@@ -6,6 +6,7 @@
 #include <miner.h>
 
 #include <amount.h>
+#include <assets/protocol.h>
 #include <chain.h>
 #include <chainparams.h>
 #include <coins.h>
@@ -103,6 +104,8 @@ void BlockAssembler::resetBlock()
     // These counters do not include coinbase tx
     nBlockTx = 0;
     nFees = 0;
+    m_block_handles.clear();
+    m_block_handle_owners.clear();
 }
 
 Optional<int64_t> BlockAssembler::m_last_block_num_txs{nullopt};
@@ -262,6 +265,27 @@ bool BlockAssembler::AddToBlock(CTxMemPool::txiter iter)
 {
     if (iter->GetTx().HasMWEBTx() && !mweb_miner.AddMWEBTransaction(iter)) {
         return false;
+    }
+
+    int op_index = -1;
+    assets::AssetPayload payload;
+    std::string parse_err;
+    if (assets::FindAssetOpReturn(iter->GetTx(), op_index, payload, parse_err) == assets::ParseStatus::OK) {
+        if (!payload.handle.empty() && m_block_handles.count(payload.handle) > 0) {
+            return false;
+        }
+        const bool assigns_owner = (payload.opcode == assets::AssetOpCode::HANDLE_REGISTER ||
+                                    payload.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&
+                                   iter->GetTx().vout.size() >= 2;
+        if (assigns_owner && m_block_handle_owners.count(iter->GetTx().vout[1].scriptPubKey) > 0) {
+            return false;
+        }
+        if (!payload.handle.empty()) {
+            m_block_handles.insert(payload.handle);
+        }
+        if (assigns_owner) {
+            m_block_handle_owners.insert(iter->GetTx().vout[1].scriptPubKey);
+        }
     }
 
     CTransactionRef pTx = iter->GetSharedTx();

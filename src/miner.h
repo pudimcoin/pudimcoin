@@ -13,7 +13,9 @@
 #include <mweb/mweb_miner.h>
 
 #include <memory>
+#include <set>
 #include <stdint.h>
+#include <string>
 
 #include <boost/multi_index_container.hpp>
 #include <boost/multi_index/ordered_index.hpp>
@@ -158,6 +160,8 @@ private:
     int64_t nLockTimeCutoff;
     const CChainParams& chainparams;
     const CTxMemPool& m_mempool;
+    std::set<std::string> m_block_handles;
+    std::set<CScript> m_block_handle_owners;
 
 public:
     struct Options {

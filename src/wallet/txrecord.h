@@ -88,6 +88,12 @@ public:
         RecvWithAddress,
         RecvFromOther,
         SendToSelf,
+        HandleRegister,
+        HandleTransfer,
+        HandleAccept,
+        HandleReject,
+        HandleCancel,
+        HandleBurn,
     };
 
     Type type{Type::Other};

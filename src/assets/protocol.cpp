@@ -5,7 +5,7 @@
 
 namespace assets {
 
-std::string NormalizeNickname(const std::string& input)
+std::string NormalizeHandle(const std::string& input)
 {
     std::string s = input;
     if (!s.empty() && s[0] == '@') {
@@ -19,9 +19,9 @@ std::string NormalizeNickname(const std::string& input)
     return s;
 }
 
-bool IsValidNickname(const std::string& normalized)
+bool IsValidHandle(const std::string& normalized)
 {
-    if (normalized.size() < NICKNAME_MIN_LEN || normalized.size() > NICKNAME_MAX_LEN) {
+    if (normalized.size() < HANDLE_MIN_LEN || normalized.size() > HANDLE_MAX_LEN) {
         return false;
     }
     if (normalized.front() == '.' || normalized.back() == '.') {
@@ -45,15 +45,15 @@ bool IsValidNickname(const std::string& normalized)
     return true;
 }
 
-CScript BuildNicknameOpReturn(AssetOpCode opcode, const std::string& normalized_nick)
+CScript BuildHandleOpReturn(AssetOpCode opcode, const std::string& normalized_handle)
 {
     std::vector<unsigned char> data;
-    data.reserve(7 + normalized_nick.size());
+    data.reserve(7 + normalized_handle.size());
     data.insert(data.end(), ASSET_MAGIC, ASSET_MAGIC + 4);
     data.push_back(ASSET_PROTOCOL_VERSION);
     data.push_back(static_cast<uint8_t>(opcode));
-    data.push_back(static_cast<uint8_t>(normalized_nick.size()));
-    data.insert(data.end(), normalized_nick.begin(), normalized_nick.end());
+    data.push_back(static_cast<uint8_t>(normalized_handle.size()));
+    data.insert(data.end(), normalized_handle.begin(), normalized_handle.end());
     return CScript() << OP_RETURN << data;
 }
 
@@ -89,21 +89,24 @@ ParseStatus ParseAssetOpReturn(const CScript& script, AssetPayload& out, std::st
 
     out.opcode = static_cast<AssetOpCode>(data[5]);
     switch (out.opcode) {
-        case AssetOpCode::NICK_REGISTER:
-        case AssetOpCode::NICK_TRANSFER:
-        case AssetOpCode::NICK_BURN: {
+        case AssetOpCode::HANDLE_REGISTER:
+        case AssetOpCode::HANDLE_TRANSFER:
+        case AssetOpCode::HANDLE_BURN:
+        case AssetOpCode::HANDLE_ACCEPT:
+        case AssetOpCode::HANDLE_REJECT:
+        case AssetOpCode::HANDLE_CANCEL: {
             if (data.size() < 7) {
-                err = "missing nickname length";
+                err = "missing handle length";
                 return ParseStatus::INVALID;
             }
-            const size_t nick_len = data[6];
-            if (data.size() != 7 + nick_len) {
-                err = "nickname length mismatch";
+            const size_t handle_len = data[6];
+            if (data.size() != 7 + handle_len) {
+                err = "handle length mismatch";
                 return ParseStatus::INVALID;
             }
-            out.nickname.assign(reinterpret_cast<const char*>(data.data() + 7), nick_len);
-            if (!IsValidNickname(out.nickname)) {
-                err = "invalid nickname format";
+            out.handle.assign(reinterpret_cast<const char*>(data.data() + 7), handle_len);
+            if (!IsValidHandle(out.handle)) {
+                err = "invalid handle format";
                 return ParseStatus::INVALID;
             }
             return ParseStatus::OK;

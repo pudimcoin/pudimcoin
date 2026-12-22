@@ -1030,6 +1030,35 @@ bool MemPoolAccept::ConsensusScriptChecks(ATMPArgs& args, Workspace& ws, Precomp
         if (!assets::g_assetdb->CheckTransaction(tx, asset_err)) {
             return state.Invalid(TxValidationResult::TX_CONSENSUS, asset_err);
         }
+        int op_index = -1;
+        assets::AssetPayload payload;
+        std::string parse_err;
+        if (assets::FindAssetOpReturn(tx, op_index, payload, parse_err) == assets::ParseStatus::OK) {
+            const bool assigns_owner = (payload.opcode == assets::AssetOpCode::HANDLE_REGISTER ||
+                                        payload.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&
+                                       tx.vout.size() >= 2;
+            const CScript assigned_script = assigns_owner ? tx.vout[1].scriptPubKey : CScript();
+
+            for (const auto& entry : m_pool.mapTx) {
+                int other_idx = -1;
+                assets::AssetPayload other_payload;
+                std::string other_err;
+                const CTransaction& other_tx = entry.GetTx();
+                if (assets::FindAssetOpReturn(other_tx, other_idx, other_payload, other_err) != assets::ParseStatus::OK) {
+                    continue;
+                }
+                if (!payload.handle.empty() && other_payload.handle == payload.handle) {
+                    return state.Invalid(TxValidationResult::TX_CONFLICT, "bad-handle-mempool-conflict: handle operation already pending in mempool");
+                }
+                if (assigns_owner &&
+                    (other_payload.opcode == assets::AssetOpCode::HANDLE_REGISTER ||
+                     other_payload.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&
+                    other_tx.vout.size() >= 2 &&
+                    other_tx.vout[1].scriptPubKey == assigned_script) {
+                    return state.Invalid(TxValidationResult::TX_CONFLICT, "bad-handle-mempool-conflict: destination address already has a pending handle in mempool");
+                }
+            }
+        }
     }
 
     return true;

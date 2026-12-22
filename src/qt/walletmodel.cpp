@@ -26,6 +26,7 @@
 #include <node/ui_interface.h>
 #include <psbt.h>
 #include <script/standard.h>
+#include <univalue.h>
 #include <util/system.h> // for GetBoolArg
 #include <util/translation.h>
 #include <wallet/coincontrol.h>
@@ -36,6 +37,7 @@
 #include <QDebug>
 #include <QMessageBox>
 #include <QSet>
+#include <QSettings>
 #include <QTimer>
 
 
@@ -111,6 +113,7 @@ void WalletModel::pollBalanceChanged()
         checkBalanceChanged(new_balances);
         if(transactionTableModel)
             transactionTableModel->updateConfirmations();
+        Q_EMIT primaryIdentityChanged();
     }
 }
 
@@ -142,14 +145,14 @@ void WalletModel::updateWatchOnlyFlag(bool fHaveWatchonly)
 }
 
 namespace {
-bool ResolveAddressOrNickname(const std::string& input, CTxDestination& dest)
+bool ResolveAddressOrHandle(const std::string& input, CTxDestination& dest)
 {
     if (!input.empty() && input[0] == '@') {
         if (!assets::g_assetdb) return false;
-        const std::string norm = assets::NormalizeNickname(input);
-        if (!assets::IsValidNickname(norm)) return false;
-        assets::NicknameRecord rec;
-        if (!assets::g_assetdb->GetNickname(norm, rec)) return false;
+        const std::string norm = assets::NormalizeHandle(input);
+        if (!assets::IsValidHandle(norm)) return false;
+        assets::HandleRecord rec;
+        if (!assets::g_assetdb->GetHandle(norm, rec)) return false;
         return ExtractDestination(rec.owner_script, dest) && IsValidDestination(dest);
     }
     dest = DecodeDestination(input);
@@ -160,7 +163,7 @@ bool ResolveAddressOrNickname(const std::string& input, CTxDestination& dest)
 bool WalletModel::validateAddress(const QString &address)
 {
     CTxDestination dest;
-    return ResolveAddressOrNickname(address.toStdString(), dest);
+    return ResolveAddressOrHandle(address.toStdString(), dest);
 }
 
 WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransaction &transaction, const CCoinControl& coinControl)
@@ -215,7 +218,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
             }
             default: {
                 CTxDestination dest;
-                if (!ResolveAddressOrNickname(rcp.address.toStdString(), dest)) {
+                if (!ResolveAddressOrHandle(rcp.address.toStdString(), dest)) {
                     return InvalidAddress;
                 }
                 receiver = dest;
@@ -305,7 +308,7 @@ WalletModel::SendCoinsReturn WalletModel::sendCoins(WalletModelTransaction &tran
         {
             std::string strAddress = rcp.address.toStdString();
             CTxDestination dest;
-            if (!ResolveAddressOrNickname(strAddress, dest)) {
+            if (!ResolveAddressOrHandle(strAddress, dest)) {
                 dest = DecodeDestination(strAddress);
             }
             std::string strLabel = rcp.label.toStdString();
@@ -634,6 +637,139 @@ QString WalletModel::getDisplayName() const
 {
     const QString name = getWalletName();
     return name.isEmpty() ? "["+tr("default wallet")+"]" : name;
+}
+
+QString WalletModel::getPrimaryAddress()
+{
+    if (!m_wallet) return QString();
+
+    QSettings settings;
+    const QString saved = settings.value("primaryAddress/" + getWalletName()).toString();
+
+    QString fallback;
+    QString principalLabeled;
+    for (const auto& entry : m_wallet->getAddresses()) {
+        if (!entry.is_mine) continue;
+        const QString addr = QString::fromStdString(EncodeDestination(entry.dest));
+        if (!saved.isEmpty() && addr == saved) {
+            return addr;
+        }
+        if (entry.purpose != "receive") continue;
+        if (entry.name == "Principal" && principalLabeled.isEmpty()) {
+            principalLabeled = addr;
+        }
+        if (fallback.isEmpty() && (entry.name.empty() || entry.name[0] != '@')) {
+            fallback = addr;
+        }
+    }
+    if (!saved.isEmpty()) {
+        const CTxDestination dest = DecodeDestination(saved.toStdString());
+        if (IsValidDestination(dest) && m_wallet->isSpendable(dest)) {
+            return saved;
+        }
+    }
+    if (!principalLabeled.isEmpty()) {
+        return principalLabeled;
+    }
+    if (!fallback.isEmpty()) {
+        return fallback;
+    }
+
+    CTxDestination dest;
+    if (m_wallet->getNewDestination(m_wallet->getDefaultAddressType(), "Principal", dest)) {
+        return QString::fromStdString(EncodeDestination(dest));
+    }
+    return QString();
+}
+
+void WalletModel::setPrimaryAddress(const QString& address)
+{
+    if (address.isEmpty()) return;
+    QSettings settings;
+    settings.setValue("primaryAddress/" + getWalletName(), address);
+    Q_EMIT primaryIdentityChanged();
+}
+
+QString WalletModel::getPrimaryHandle() const
+{
+    if (!m_wallet || !assets::g_assetdb) return QString();
+
+    const QString primaryAddr = const_cast<WalletModel*>(this)->getPrimaryAddress();
+    if (!primaryAddr.isEmpty()) {
+        const CTxDestination dest = DecodeDestination(primaryAddr.toStdString());
+        if (IsValidDestination(dest)) {
+            const auto recs = assets::g_assetdb->ListHandlesByOwner(GetScriptForDestination(dest));
+            if (!recs.empty()) {
+                return QString::fromStdString("@" + recs.front().handle);
+            }
+        }
+    }
+    return QString();
+}
+
+void WalletModel::setPrimaryHandle(const QString& handle)
+{
+    QSettings settings;
+    settings.setValue("primaryHandle/" + getWalletName(), handle);
+    Q_EMIT primaryIdentityChanged();
+}
+
+QString WalletModel::getPendingHandleForAddress(const QString& address) const
+{
+    QString nick;
+    if (getPendingHandleActionForAddress(address, &nick) == 1) {
+        return nick;
+    }
+    return QString();
+}
+
+int WalletModel::getPendingHandleActionForAddress(const QString& address, QString* outNick) const
+{
+    if (!m_wallet || address.isEmpty()) return 0;
+    const CTxDestination target = DecodeDestination(address.toStdString());
+    if (!IsValidDestination(target)) return 0;
+    const CScript target_script = GetScriptForDestination(target);
+
+    COutPoint active_outpoint;
+    bool has_active = false;
+    if (assets::g_assetdb) {
+        const auto recs = assets::g_assetdb->ListHandlesByOwner(target_script);
+        if (!recs.empty()) {
+            active_outpoint = recs.front().outpoint;
+            has_active = true;
+        }
+    }
+
+    for (const auto& rec : m_wallet->getWalletTxs()) {
+        const CWalletTx& wtx = rec.GetWTX();
+        if (wtx.isAbandoned() || !wtx.InMempool() || wtx.GetDepthInMainChain() != 0 || !wtx.tx) continue;
+        int op_idx = -1;
+        assets::AssetPayload payload;
+        std::string err;
+        if (assets::FindAssetOpReturn(*wtx.tx, op_idx, payload, err) != assets::ParseStatus::OK) continue;
+
+        if ((payload.opcode == assets::AssetOpCode::HANDLE_REGISTER || payload.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&
+            wtx.tx->vout.size() >= 2 && wtx.tx->vout[1].scriptPubKey == target_script) {
+            if (outNick) *outNick = QString::fromStdString("@" + payload.handle);
+            return 1;
+        }
+
+        if (has_active) {
+            bool spends_active = false;
+            for (const CTxIn& txin : wtx.tx->vin) {
+                if (txin.prevout == active_outpoint) {
+                    spends_active = true;
+                    break;
+                }
+            }
+            if (spends_active) {
+                if (outNick) *outNick = QString::fromStdString("@" + payload.handle);
+                if (payload.opcode == assets::AssetOpCode::HANDLE_BURN) return 2;
+                if (payload.opcode == assets::AssetOpCode::HANDLE_TRANSFER || payload.opcode == assets::AssetOpCode::HANDLE_CANCEL) return 3;
+            }
+        }
+    }
+    return 0;
 }
 
 bool WalletModel::isMultiwallet()

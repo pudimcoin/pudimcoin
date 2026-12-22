@@ -149,6 +149,13 @@ public:
 
     QString getWalletName() const;
     QString getDisplayName() const;
+    QString getPrimaryAddress();
+    void setPrimaryAddress(const QString& address);
+    QString getPrimaryHandle() const;
+    void setPrimaryHandle(const QString& handle);
+    QString getPendingHandleForAddress(const QString& address) const;
+    // Returns: 0=none, 1=register/accept incoming, 2=burn pending, 3=transfer/cancel pending
+    int getPendingHandleActionForAddress(const QString& address, QString* outNick = nullptr) const;
 
     bool isMultiwallet();
 
@@ -222,6 +229,8 @@ Q_SIGNALS:
 
     // Notify that there are now keys in the keypool
     void canGetAddressesChanged();
+
+    void primaryIdentityChanged();
 
 public Q_SLOTS:
     /* Starts a timer to periodically update the balance */

@@ -62,7 +62,7 @@ QValidator::State BitcoinAddressEntryValidator::validate(QString &input, int &po
 
     // Validation
     if (input.startsWith('@')) {
-        if (input.size() > static_cast<int>(assets::NICKNAME_MAX_LEN + 1)) {
+        if (input.size() > static_cast<int>(assets::HANDLE_MAX_LEN + 1)) {
             return QValidator::Invalid;
         }
         for (int idx = 1; idx < input.size(); ++idx) {
@@ -113,8 +113,8 @@ QValidator::State BitcoinAddressCheckValidator::validate(QString &input, int &po
         return QValidator::Acceptable;
     }
     if (!str.empty() && str[0] == '@' && assets::g_assetdb) {
-        const std::string norm = assets::NormalizeNickname(str);
-        if (assets::IsValidNickname(norm) && assets::g_assetdb->NicknameExists(norm)) {
+        const std::string norm = assets::NormalizeHandle(str);
+        if (assets::IsValidHandle(norm) && assets::g_assetdb->HandleExists(norm)) {
             return QValidator::Acceptable;
         }
     }

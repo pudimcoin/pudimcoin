@@ -306,6 +306,10 @@ namespace GUIUtil
      * Call QMenu::popup() only on supported QT_QPA_PLATFORM.
      */
     void PopupMenu(QMenu* menu, const QPoint& point, QAction* at_action = nullptr);
+
+    QLabel* createInfoBadge(const QString& tooltip, QWidget* parent = nullptr);
+    QWidget* createInfoLabel(QLabel* baseLabel, const QString& textWithoutColon, const QString& tooltip, bool withColon = true, QWidget* parent = nullptr);
+    QWidget* createInfoLabel(const QString& textWithoutColon, const QString& tooltip, bool withColon = true, bool bold = false, QWidget* parent = nullptr);
 } // namespace GUIUtil
 
 #endif // BITCOIN_QT_GUIUTIL_H

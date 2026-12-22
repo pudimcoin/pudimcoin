@@ -29,8 +29,9 @@ public:
     ~AddressTableModel();
 
     enum ColumnIndex {
-        Label = 0,   /**< User specified label */
-        Address = 1  /**< Bitcoin address */
+        Label = 0,    /**< User specified label */
+        Address = 1,  /**< Bitcoin address */
+        Handle = 2  /**< Linked @handle(s) */
     };
 
     enum RoleIndex {
@@ -81,6 +82,7 @@ public:
     EditStatus getEditStatus() const { return editStatus; }
 
     OutputType GetDefaultAddressType() const;
+    WalletModel* getWalletModel() const { return walletModel; }
 
 private:
     WalletModel* const walletModel;

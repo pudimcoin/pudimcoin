@@ -371,6 +371,18 @@ QString TransactionTableModel::formatTxType(const WalletTxRecord *wtx) const
         return tr("Payment to yourself");
     case WalletTxRecord::Generated:
         return tr("Mined");
+    case WalletTxRecord::HandleRegister:
+        return tr("Registro de Handle");
+    case WalletTxRecord::HandleTransfer:
+        return tr("Proposta de Handle");
+    case WalletTxRecord::HandleAccept:
+        return tr("Handle aceito");
+    case WalletTxRecord::HandleReject:
+        return tr("Handle recusado");
+    case WalletTxRecord::HandleCancel:
+        return tr("Transferência cancelada");
+    case WalletTxRecord::HandleBurn:
+        return tr("Queima de Handle");
     default:
         return QString();
     }
@@ -388,6 +400,16 @@ QVariant TransactionTableModel::txAddressDecoration(const WalletTxRecord *wtx) c
     case WalletTxRecord::SendToAddress:
     case WalletTxRecord::SendToOther:
         return QIcon(":/icons/tx_output");
+    case WalletTxRecord::HandleRegister:
+        return QIcon(":/icons/add");
+    case WalletTxRecord::HandleTransfer:
+        return QIcon(":/icons/tx_inout");
+    case WalletTxRecord::HandleAccept:
+        return QIcon(":/icons/tx_input");
+    case WalletTxRecord::HandleReject:
+    case WalletTxRecord::HandleCancel:
+    case WalletTxRecord::HandleBurn:
+        return QIcon(":/icons/remove");
     default:
         return QIcon(":/icons/tx_inout");
     }
@@ -413,6 +435,13 @@ QString TransactionTableModel::formatTxToAddress(const WalletTxRecord *wtx, bool
         return QString::fromStdString(wtx->address) + watchAddress;
     case WalletTxRecord::SendToSelf:
         return lookupAddress(wtx->address, tooltip) + watchAddress;
+    case WalletTxRecord::HandleRegister:
+    case WalletTxRecord::HandleTransfer:
+    case WalletTxRecord::HandleAccept:
+    case WalletTxRecord::HandleReject:
+    case WalletTxRecord::HandleCancel:
+    case WalletTxRecord::HandleBurn:
+        return QString::fromStdString(wtx->address) + watchAddress;
     default:
         return tr("(n/a)") + watchAddress;
     }
@@ -500,7 +529,10 @@ QString TransactionTableModel::formatTooltip(const WalletTxRecord *rec) const
 {
     QString tooltip = formatTxStatus(rec) + QString("\n") + formatTxType(rec);
     if(rec->type==WalletTxRecord::RecvFromOther || rec->type==WalletTxRecord::SendToOther ||
-       rec->type==WalletTxRecord::SendToAddress || rec->type==WalletTxRecord::RecvWithAddress)
+       rec->type==WalletTxRecord::SendToAddress || rec->type==WalletTxRecord::RecvWithAddress ||
+       rec->type==WalletTxRecord::HandleRegister || rec->type==WalletTxRecord::HandleTransfer ||
+       rec->type==WalletTxRecord::HandleAccept || rec->type==WalletTxRecord::HandleReject ||
+       rec->type==WalletTxRecord::HandleCancel || rec->type==WalletTxRecord::HandleBurn)
     {
         tooltip += QString(" ") + formatTxToAddress(rec, true);
     }

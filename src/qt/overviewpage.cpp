@@ -18,8 +18,15 @@
 
 #include <QAbstractItemDelegate>
 #include <QApplication>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QPainter>
+#include <QPushButton>
+#include <QShowEvent>
 #include <QStatusTipEvent>
+#include <QTimer>
+#include <QVBoxLayout>
 
 #include <algorithm>
 #include <map>
@@ -166,6 +173,146 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     showOutOfSyncWarning(true);
     connect(ui->labelWalletStatus, &QPushButton::clicked, this, &OverviewPage::handleOutOfSyncWarningClicks);
     connect(ui->labelTransactionsStatus, &QPushButton::clicked, this, &OverviewPage::handleOutOfSyncWarningClicks);
+
+    auto wrapWithBadge = [this](QLabel* label, const QString& text, const QString& tooltip) -> QWidget* {
+        int idx = ui->gridLayout->indexOf(label);
+        if (idx < 0) return label;
+        int row = 0, col = 0, rs = 1, cs = 1;
+        ui->gridLayout->getItemPosition(idx, &row, &col, &rs, &cs);
+        ui->gridLayout->removeWidget(label);
+        QWidget* box = GUIUtil::createInfoLabel(label, text, tooltip, true, ui->frame);
+        ui->gridLayout->addWidget(box, row, col, rs, cs, Qt::AlignLeft | Qt::AlignVCenter);
+        return box;
+    };
+
+    wrapWithBadge(ui->labelBalanceText, tr("Disponível"),
+                  tr("Saldo já confirmado na rede e pronto para enviar ou gastar."));
+    m_pending_label_box = wrapWithBadge(ui->labelPendingText, tr("A confirmar"),
+                                        tr("Transações recentes aguardando confirmação no próximo bloco."));
+    m_immature_label_box = wrapWithBadge(ui->labelImmatureText, tr("Em liberação (mineração)"),
+                                         tr("Moedas recém-mineradas aguardando blocos de maturação para poderem ser gastas."));
+
+    setupIdentityCard();
+}
+
+void OverviewPage::setupIdentityCard()
+{
+    QFrame* idFrame = new QFrame(this);
+    idFrame->setObjectName("identityCard");
+    idFrame->setFrameShape(QFrame::StyledPanel);
+    idFrame->setFrameShadow(QFrame::Raised);
+    idFrame->setStyleSheet(
+        "QFrame#identityCard {"
+        "  background-color: #e4e8ee;"
+        "  border: 1px solid #c9d1db;"
+        "  border-radius: 6px;"
+        "}");
+
+    QVBoxLayout* cardLayout = new QVBoxLayout(idFrame);
+    cardLayout->setContentsMargins(12, 10, 12, 10);
+    cardLayout->setSpacing(8);
+
+    QFont boldFont = font();
+    boldFont.setBold(true);
+
+    QHBoxLayout* nickRow = new QHBoxLayout();
+    nickRow->setSpacing(6);
+    QWidget* nickTitle = GUIUtil::createInfoLabel(
+        tr("Handle"),
+        tr("Seu @handle único na blockchain. Outras pessoas podem te enviar PUDIM usando apenas o seu @handle."),
+        true, true, idFrame);
+
+    m_primary_nick_label = new QLabel(tr("Nenhum"), idFrame);
+    m_primary_nick_label->setFont(boldFont);
+    m_primary_nick_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    m_nick_copy_btn = new QPushButton(tr("Copiar"), idFrame);
+    m_nick_copy_btn->setVisible(false);
+    connect(m_nick_copy_btn, &QPushButton::clicked, this, [this]() {
+        if (!m_primary_nick.isEmpty()) {
+            GUIUtil::setClipboard(m_primary_nick);
+            m_nick_copy_btn->setText(tr("Copiado!"));
+            QTimer::singleShot(1500, this, [this]() {
+                m_nick_copy_btn->setText(tr("Copiar"));
+            });
+        }
+    });
+
+    m_nick_manage_btn = new QPushButton(tr("Criar handle"), idFrame);
+    connect(m_nick_manage_btn, &QPushButton::clicked, this, [this]() {
+        Q_EMIT changeAddressClicked();
+    });
+
+    nickRow->addWidget(nickTitle);
+    nickRow->addWidget(m_primary_nick_label, 1);
+    nickRow->addWidget(m_nick_copy_btn);
+    nickRow->addWidget(m_nick_manage_btn);
+    cardLayout->addLayout(nickRow);
+
+    QHBoxLayout* addrRow = new QHBoxLayout();
+    addrRow->setSpacing(6);
+    QWidget* addrTitle = GUIUtil::createInfoLabel(
+        tr("Endereço principal"),
+        tr("Seu endereço padrão para receber Pudimcoin. Você pode trocar o endereço principal clicando em 'Trocar'."),
+        true, true, idFrame);
+
+    m_primary_addr_label = new QLabel(tr("Carregando..."), idFrame);
+    m_primary_addr_label->setFont(GUIUtil::fixedPitchFont());
+    m_primary_addr_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    m_copy_addr_btn = new QPushButton(tr("Copiar"), idFrame);
+    connect(m_copy_addr_btn, &QPushButton::clicked, this, [this]() {
+        if (!m_primary_addr.isEmpty()) {
+            GUIUtil::setClipboard(m_primary_addr);
+            m_copy_addr_btn->setText(tr("Copiado!"));
+            QTimer::singleShot(1500, this, [this]() {
+                m_copy_addr_btn->setText(tr("Copiar"));
+            });
+        }
+    });
+
+    m_change_addr_btn = new QPushButton(tr("Trocar"), idFrame);
+    m_change_addr_btn->setToolTip(tr("Abrir Meus endereços para escolher o endereço principal ou gerenciar handles"));
+    connect(m_change_addr_btn, &QPushButton::clicked, this, [this]() {
+        Q_EMIT changeAddressClicked();
+    });
+
+    addrRow->addWidget(addrTitle);
+    addrRow->addWidget(m_primary_addr_label, 1);
+    addrRow->addWidget(m_copy_addr_btn);
+    addrRow->addWidget(m_change_addr_btn);
+    cardLayout->addLayout(addrRow);
+
+    ui->topLayout->insertWidget(1, idFrame);
+    ui->topLayout->insertSpacing(2, 10);
+}
+
+void OverviewPage::refreshIdentityCard()
+{
+    if (!walletModel) return;
+
+    m_primary_addr = walletModel->getPrimaryAddress();
+    m_primary_addr_label->setText(m_primary_addr.isEmpty() ? tr("(nenhum endereço)") : m_primary_addr);
+    m_copy_addr_btn->setEnabled(!m_primary_addr.isEmpty());
+
+    m_primary_nick = walletModel->getPrimaryHandle();
+    if (!m_primary_nick.isEmpty()) {
+        m_primary_nick_label->setText(m_primary_nick);
+        m_primary_nick_label->setStyleSheet("");
+        m_nick_copy_btn->setVisible(true);
+        m_nick_manage_btn->setText(tr("Gerenciar"));
+    } else {
+        m_primary_nick_label->setText(tr("Nenhum"));
+        m_primary_nick_label->setStyleSheet("color: #6c757d;");
+        m_nick_copy_btn->setVisible(false);
+        m_nick_manage_btn->setText(tr("Criar handle"));
+    }
+}
+
+void OverviewPage::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    refreshIdentityCard();
 }
 
 void OverviewPage::handleTransactionClicked(const QModelIndex &index)
@@ -225,15 +372,26 @@ void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
         ui->labelImmature->setText(BitcoinUnits::formatWithPrivacy(unit, balances.immature_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
         ui->labelTotal->setText(BitcoinUnits::formatWithPrivacy(unit, balances.balance + balances.unconfirmed_balance + balances.immature_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
     }
-    // only show immature (newly mined) balance if it's non-zero, so as not to complicate things
-    // for the non-mining users
+    // only show pending / immature balances when non-zero to keep the view simple for everyday users
+    bool showPending = balances.unconfirmed_balance != 0;
+    bool showWatchOnlyPending = balances.unconfirmed_watch_only_balance != 0;
     bool showImmature = balances.immature_balance != 0;
     bool showWatchOnlyImmature = balances.immature_watch_only_balance != 0;
+    bool showTotal = showPending || showWatchOnlyPending || showImmature || showWatchOnlyImmature;
 
-    // for symmetry reasons also show immature label when the watch-only one is shown
+    ui->labelUnconfirmed->setVisible(showPending || showWatchOnlyPending);
+    if (m_pending_label_box) m_pending_label_box->setVisible(showPending || showWatchOnlyPending);
+    ui->labelWatchPending->setVisible(!walletModel->wallet().privateKeysDisabled() && showWatchOnlyPending);
+
     ui->labelImmature->setVisible(showImmature || showWatchOnlyImmature);
-    ui->labelImmatureText->setVisible(showImmature || showWatchOnlyImmature);
-    ui->labelWatchImmature->setVisible(!walletModel->wallet().privateKeysDisabled() && showWatchOnlyImmature); // show watch-only immature balance
+    if (m_immature_label_box) m_immature_label_box->setVisible(showImmature || showWatchOnlyImmature);
+    ui->labelWatchImmature->setVisible(!walletModel->wallet().privateKeysDisabled() && showWatchOnlyImmature);
+
+    ui->line->setVisible(showTotal);
+    ui->labelTotalText->setVisible(showTotal);
+    ui->labelTotal->setVisible(showTotal);
+    ui->lineWatchBalance->setVisible(showTotal && walletModel->wallet().haveWatchOnly() && !walletModel->wallet().privateKeysDisabled());
+    ui->labelWatchTotal->setVisible(showTotal && walletModel->wallet().haveWatchOnly() && !walletModel->wallet().privateKeysDisabled());
 }
 
 // show/hide watch-only labels
@@ -257,6 +415,11 @@ void OverviewPage::setClientModel(ClientModel *model)
         // Show warning, for example if this is a prerelease version
         connect(model, &ClientModel::alertsChanged, this, &OverviewPage::updateAlerts);
         updateAlerts(model->getStatusBarWarnings());
+        connect(model, &ClientModel::numBlocksChanged, this, [this](int, const QDateTime&, double, bool) {
+            if (isVisible()) {
+                refreshIdentityCard();
+            }
+        });
     }
 }
 
@@ -282,6 +445,7 @@ void OverviewPage::setWalletModel(WalletModel *model)
         interfaces::WalletBalances balances = wallet.getBalances();
         setBalance(balances);
         connect(model, &WalletModel::balanceChanged, this, &OverviewPage::setBalance);
+        connect(model, &WalletModel::primaryIdentityChanged, this, &OverviewPage::refreshIdentityCard);
 
         connect(model->getOptionsModel(), &OptionsModel::displayUnitChanged, this, &OverviewPage::updateDisplayUnit);
 
@@ -293,6 +457,7 @@ void OverviewPage::setWalletModel(WalletModel *model)
 
     // update the display unit, to not use the default ("BTC")
     updateDisplayUnit();
+    refreshIdentityCard();
 }
 
 void OverviewPage::updateDisplayUnit()

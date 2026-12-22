@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <interfaces/node.h>
 #include <wallet/wallet.h>
 
 #include <qt/receivecoinsdialog.h>
@@ -16,9 +17,16 @@
 
 #include <QAction>
 #include <QCursor>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QTextDocument>
+#include <QTimer>
+#include <QVBoxLayout>
 
 ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWidget *parent) :
     QDialog(parent),
@@ -65,6 +73,161 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWid
 
     connect(ui->useBech32, &QCheckBox::clicked, this, &ReceiveCoinsDialog::useBech32Clicked);
     connect(ui->useMWEB, &QCheckBox::clicked, this, &ReceiveCoinsDialog::useMWEBClicked);
+
+    setupSimpleReceiveCard();
+    setAdvancedVisible(false);
+}
+
+void ReceiveCoinsDialog::setupSimpleReceiveCard()
+{
+    QFrame* simpleFrame = new QFrame(this);
+    simpleFrame->setFrameShape(QFrame::StyledPanel);
+    simpleFrame->setFrameShadow(QFrame::Raised);
+
+    QVBoxLayout* layout = new QVBoxLayout(simpleFrame);
+    layout->setSpacing(10);
+
+    QLabel* header = new QLabel(tr("Receber Pudimcoin"), simpleFrame);
+    QFont headerFont = header->font();
+    headerFont.setBold(true);
+    header->setFont(headerFont);
+    layout->addWidget(header);
+
+    QLabel* subtitle = new QLabel(tr("Compartilhe seu @handle ou seu endereço principal abaixo para receber moedas."), simpleFrame);
+    subtitle->setWordWrap(true);
+    layout->addWidget(subtitle);
+
+    QHBoxLayout* nickRow = new QHBoxLayout();
+    nickRow->setSpacing(6);
+    QWidget* nickTitle = GUIUtil::createInfoLabel(
+        tr("Seu Handle"),
+        tr("Qualquer pessoa pode enviar PUDIM digitando apenas o seu @handle."),
+        true, false, simpleFrame);
+    m_simple_nick_label = new QLabel(tr("Nenhum registrado"), simpleFrame);
+    QFont nickFont = m_simple_nick_label->font();
+    nickFont.setBold(true);
+    m_simple_nick_label->setFont(nickFont);
+    m_simple_nick_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_simple_copy_nick_btn = new QPushButton(tr("Copiar @handle"), simpleFrame);
+    m_simple_copy_nick_btn->setVisible(false);
+    connect(m_simple_copy_nick_btn, &QPushButton::clicked, this, [this]() {
+        if (!m_primary_nick.isEmpty()) {
+            GUIUtil::setClipboard(m_primary_nick);
+            m_simple_copy_nick_btn->setText(tr("Copiado!"));
+            QTimer::singleShot(1500, this, [this]() {
+                m_simple_copy_nick_btn->setText(tr("Copiar @handle"));
+            });
+        }
+    });
+    m_simple_manage_nick_btn = new QPushButton(tr("Criar handle"), simpleFrame);
+    connect(m_simple_manage_nick_btn, &QPushButton::clicked, this, [this]() {
+        Q_EMIT manageHandlesClicked();
+    });
+    nickRow->addWidget(nickTitle);
+    nickRow->addWidget(m_simple_nick_label, 1);
+    nickRow->addWidget(m_simple_copy_nick_btn);
+    nickRow->addWidget(m_simple_manage_nick_btn);
+    layout->addLayout(nickRow);
+
+    QHBoxLayout* addrRow = new QHBoxLayout();
+    addrRow->setSpacing(6);
+    QWidget* addrTitle = GUIUtil::createInfoLabel(
+        tr("Seu Endereço Principal"),
+        tr("Endereço fixo padrão da sua carteira. Você pode reutilizá-lo quantas vezes quiser ou trocá-lo em 'Trocar endereço'."),
+        true, false, simpleFrame);
+    m_simple_addr_label = new QLabel(tr("Carregando..."), simpleFrame);
+    m_simple_addr_label->setFont(GUIUtil::fixedPitchFont());
+    m_simple_addr_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_simple_addr_label->setWordWrap(true);
+    addrRow->addWidget(addrTitle);
+    addrRow->addWidget(m_simple_addr_label, 1);
+    layout->addLayout(addrRow);
+
+    QHBoxLayout* actionsRow = new QHBoxLayout();
+    m_simple_copy_addr_btn = new QPushButton(tr("Copiar endereço"), simpleFrame);
+    connect(m_simple_copy_addr_btn, &QPushButton::clicked, this, [this]() {
+        if (!m_primary_addr.isEmpty()) {
+            GUIUtil::setClipboard(m_primary_addr);
+            m_simple_copy_addr_btn->setText(tr("Copiado!"));
+            QTimer::singleShot(1500, this, [this]() {
+                m_simple_copy_addr_btn->setText(tr("Copiar endereço"));
+            });
+        }
+    });
+
+    m_simple_qr_btn = new QPushButton(tr("Mostrar QR Code"), simpleFrame);
+    connect(m_simple_qr_btn, &QPushButton::clicked, this, [this]() {
+        if (!model || m_primary_addr.isEmpty()) return;
+        SendCoinsRecipient info(m_primary_addr, m_primary_nick.isEmpty() ? tr("Principal") : m_primary_nick, 0, QString());
+        ReceiveRequestDialog* dialog = new ReceiveRequestDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setModel(model);
+        dialog->setInfo(info);
+        dialog->show();
+    });
+
+    m_simple_change_addr_btn = new QPushButton(tr("Trocar endereço"), simpleFrame);
+    m_simple_change_addr_btn->setToolTip(tr("Abrir Meus endereços para escolher outro endereço principal"));
+    connect(m_simple_change_addr_btn, &QPushButton::clicked, this, [this]() {
+        Q_EMIT changeAddressClicked();
+    });
+
+    actionsRow->addWidget(m_simple_copy_addr_btn);
+    actionsRow->addWidget(m_simple_qr_btn);
+    actionsRow->addWidget(m_simple_change_addr_btn);
+    actionsRow->addStretch();
+    layout->addLayout(actionsRow);
+
+    m_advanced_toggle_btn = new QPushButton(tr("Opções avançadas (criar outros endereços, SegWit, pedidos) ▸"), this);
+    m_advanced_toggle_btn->setFlat(true);
+    m_advanced_toggle_btn->setCursor(Qt::PointingHandCursor);
+    m_advanced_toggle_btn->setStyleSheet("text-align: left; color: #555555; padding: 4px 0;");
+    connect(m_advanced_toggle_btn, &QPushButton::clicked, this, [this]() {
+        setAdvancedVisible(!m_advanced_visible);
+    });
+
+    ui->verticalLayout->insertWidget(0, simpleFrame);
+    ui->verticalLayout->insertWidget(1, m_advanced_toggle_btn);
+}
+
+void ReceiveCoinsDialog::setAdvancedVisible(bool visible)
+{
+    m_advanced_visible = visible;
+    ui->frame2->setVisible(visible);
+    ui->frame->setVisible(visible);
+    m_advanced_toggle_btn->setText(
+        visible ? tr("Ocultar opções avançadas ▾")
+                : tr("Opções avançadas (criar outros endereços, SegWit, pedidos) ▸"));
+}
+
+void ReceiveCoinsDialog::refreshSimpleReceiveCard()
+{
+    if (!model) return;
+    m_primary_addr = model->getPrimaryAddress();
+    m_simple_addr_label->setText(m_primary_addr.isEmpty() ? tr("(nenhum endereço)") : m_primary_addr);
+    m_simple_copy_addr_btn->setEnabled(!m_primary_addr.isEmpty());
+    m_simple_qr_btn->setEnabled(!m_primary_addr.isEmpty());
+
+    m_primary_nick = model->getPrimaryHandle();
+    if (!m_primary_nick.isEmpty()) {
+        m_simple_nick_label->setText(m_primary_nick);
+        m_simple_nick_label->setStyleSheet("");
+        m_simple_copy_nick_btn->setVisible(true);
+        m_simple_manage_nick_btn->setText(tr("Gerenciar"));
+    } else {
+        m_simple_nick_label->setText(tr("Nenhum registrado"));
+        m_simple_nick_label->setStyleSheet("color: #6c757d;");
+        m_simple_copy_nick_btn->setVisible(false);
+        m_simple_manage_nick_btn->setText(tr("Criar handle"));
+    }
+
+    ui->useMWEB->setVisible(model->node().isMWEBActive());
+}
+
+void ReceiveCoinsDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    refreshSimpleReceiveCard();
 }
 
 void ReceiveCoinsDialog::setModel(WalletModel *_model)
@@ -108,6 +271,9 @@ void ReceiveCoinsDialog::setModel(WalletModel *_model)
         connect(model, &WalletModel::canGetAddressesChanged, [this] {
             ui->receiveButton->setEnabled(model->wallet().canGetAddresses());
         });
+        connect(model, &WalletModel::primaryIdentityChanged, this, &ReceiveCoinsDialog::refreshSimpleReceiveCard);
+
+        refreshSimpleReceiveCard();
     }
 }
 

@@ -23,7 +23,10 @@ namespace Ui {
 }
 
 QT_BEGIN_NAMESPACE
+class QLabel;
 class QModelIndex;
+class QPushButton;
+class QShowEvent;
 QT_END_NAMESPACE
 
 /** Dialog for requesting payment of bitcoins */
@@ -49,6 +52,10 @@ public Q_SLOTS:
     void reject() override;
     void accept() override;
 
+Q_SIGNALS:
+    void manageHandlesClicked();
+    void changeAddressClicked();
+
 private:
     Ui::ReceiveCoinsDialog *ui;
     GUIUtil::TableViewLastColumnResizingFixer *columnResizingFixer;
@@ -59,6 +66,23 @@ private:
     QModelIndex selectedRow();
     void copyColumnToClipboard(int column);
     virtual void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+
+    QLabel* m_simple_nick_label{nullptr};
+    QPushButton* m_simple_copy_nick_btn{nullptr};
+    QPushButton* m_simple_manage_nick_btn{nullptr};
+    QLabel* m_simple_addr_label{nullptr};
+    QPushButton* m_simple_copy_addr_btn{nullptr};
+    QPushButton* m_simple_qr_btn{nullptr};
+    QPushButton* m_simple_change_addr_btn{nullptr};
+    QPushButton* m_advanced_toggle_btn{nullptr};
+    QString m_primary_nick;
+    QString m_primary_addr;
+    bool m_advanced_visible{false};
+
+    void setupSimpleReceiveCard();
+    void refreshSimpleReceiveCard();
+    void setAdvancedVisible(bool visible);
 
 private Q_SLOTS:
     void on_receiveButton_clicked();

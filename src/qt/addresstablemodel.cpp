@@ -7,12 +7,15 @@
 #include <qt/guiutil.h>
 #include <qt/walletmodel.h>
 
+#include <assets/assetdb.h>
 #include <key_io.h>
+#include <script/standard.h>
 #include <wallet/wallet.h>
 
 #include <algorithm>
 #include <typeinfo>
 
+#include <QColor>
 #include <QFont>
 #include <QDebug>
 
@@ -165,9 +168,20 @@ public:
 AddressTableModel::AddressTableModel(WalletModel *parent, bool pk_hash_only) :
     QAbstractTableModel(parent), walletModel(parent)
 {
-    columns << tr("Label") << tr("Address");
+    columns << tr("Apelido") << tr("Endereço") << tr("Handle");
     priv = new AddressTablePriv(this);
     priv->refreshAddressTable(parent->wallet(), pk_hash_only);
+    if (walletModel) {
+        auto refreshAll = [this]() {
+            if (priv && priv->size() > 0) {
+                Q_EMIT dataChanged(index(0, 0, QModelIndex()), index(priv->size() - 1, columnCount(QModelIndex()) - 1, QModelIndex()));
+            }
+        };
+        connect(walletModel, &WalletModel::primaryIdentityChanged, this, refreshAll);
+        connect(walletModel, &WalletModel::balanceChanged, this, [refreshAll](const interfaces::WalletBalances&) {
+            refreshAll();
+        });
+    }
 }
 
 AddressTableModel::~AddressTableModel()
@@ -198,17 +212,89 @@ QVariant AddressTableModel::data(const QModelIndex &index, int role) const
     {
         switch(index.column())
         {
-        case Label:
+        case Label: {
+            const bool isPrimary = (role == Qt::DisplayRole && rec->type == AddressTableEntry::Receiving &&
+                                    walletModel && rec->address == walletModel->getPrimaryAddress());
             if(rec->label.isEmpty() && role == Qt::DisplayRole)
             {
-                return tr("(no label)");
+                return isPrimary ? tr("(Principal)") : tr("(sem apelido)");
             }
             else
             {
-                return rec->label;
+                return isPrimary ? (rec->label + tr(" (Principal)")) : rec->label;
             }
+        }
         case Address:
             return rec->address;
+        case Handle: {
+            if (assets::g_assetdb) {
+                const CTxDestination dest = DecodeDestination(rec->address.toStdString());
+                if (IsValidDestination(dest)) {
+                    const CScript script = GetScriptForDestination(dest);
+                    const auto recs = assets::g_assetdb->ListHandlesByOwner(script);
+                    if (!recs.empty()) {
+                        QStringList nicks;
+                        for (const auto& nr : recs) {
+                            nicks << QString::fromStdString("@" + nr.handle);
+                        }
+                        return nicks.join(", ");
+                    }
+                }
+            }
+            if (walletModel) {
+                const QString pending = walletModel->getPendingHandleForAddress(rec->address);
+                if (!pending.isEmpty()) {
+                    return pending;
+                }
+            }
+            return QString();
+        }
+        }
+    }
+    else if (role == Qt::ForegroundRole)
+    {
+        if (index.column() == Handle) {
+            const int pendingAction = walletModel ? walletModel->getPendingHandleActionForAddress(rec->address) : 0;
+            if (pendingAction == 2) {
+                return QColor("#a94442");
+            }
+            if (pendingAction == 1 || pendingAction == 3) {
+                return QColor("#888888");
+            }
+            if (assets::g_assetdb) {
+                const CTxDestination dest = DecodeDestination(rec->address.toStdString());
+                if (IsValidDestination(dest)) {
+                    const auto recs = assets::g_assetdb->ListHandlesByOwner(GetScriptForDestination(dest));
+                    if (!recs.empty()) {
+                        return recs.front().has_offer ? QVariant(QColor("#888888")) : QVariant();
+                    }
+                }
+            }
+            return QColor("#888888");
+        }
+    }
+    else if (role == Qt::ToolTipRole)
+    {
+        if (index.column() == Handle && walletModel) {
+            const int pendingAction = walletModel->getPendingHandleActionForAddress(rec->address);
+            if (pendingAction == 1) {
+                return tr("Este @handle ainda não foi confirmado em um bloco.");
+            }
+            if (pendingAction == 2) {
+                return tr("Queima em andamento — aguardando confirmação em bloco.");
+            }
+            if (pendingAction == 3) {
+                return tr("Transferência em andamento — aguardando confirmação em bloco.");
+            }
+            if (assets::g_assetdb) {
+                const CTxDestination dest = DecodeDestination(rec->address.toStdString());
+                if (IsValidDestination(dest)) {
+                    const auto recs = assets::g_assetdb->ListHandlesByOwner(GetScriptForDestination(dest));
+                    if (!recs.empty() && recs.front().has_offer) {
+                        return tr("Oferta de transferência pendente — aguardando aceite do destinatário.");
+                    }
+                }
+            }
         }
     }
     else if (role == Qt::FontRole)
@@ -217,6 +303,11 @@ QVariant AddressTableModel::data(const QModelIndex &index, int role) const
         if(index.column() == Address)
         {
             font = GUIUtil::fixedPitchFont();
+        }
+        else if (index.column() == Handle && walletModel &&
+                 walletModel->getPendingHandleActionForAddress(rec->address) == 2)
+        {
+            font.setStrikeOut(true);
         }
         return font;
     }

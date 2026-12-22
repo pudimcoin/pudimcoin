@@ -133,6 +133,18 @@ SendCoinsDialog::SendCoinsDialog(const PlatformStyle *_platformStyle, QWidget *p
     ui->customFee->SetAllowEmpty(false);
     ui->customFee->setValue(settings.value("nTransactionFee").toLongLong());
     minimizeFeeSection(settings.value("fFeeSectionMinimized").toBool());
+
+    const QString feeTip = tr("Pequena taxa paga aos mineradores para confirmar sua transação na blockchain.\nNo modo padrão (automático), a carteira calcula o valor ideal para você.");
+    if (ui->horizontalLayoutSmartFee) {
+        int idx = ui->horizontalLayoutSmartFee->indexOf(ui->labelFeeHeadline);
+        if (idx >= 0) {
+            ui->horizontalLayoutSmartFee->removeWidget(ui->labelFeeHeadline);
+            ui->horizontalLayoutSmartFee->insertWidget(idx, GUIUtil::createInfoLabel(ui->labelFeeHeadline, tr("Taxa da rede"), feeTip, true, ui->frameFee));
+        }
+    }
+    ui->buttonChooseFee->setText(tr("Opções de taxa (Avançado)..."));
+    ui->buttonMinimizeFee->setText(tr("Ocultar opções de taxa"));
+    ui->addButton->setToolTip(tr("Adicionar outro destinatário na mesma transação (opcional)"));
 }
 
 void SendCoinsDialog::setClientModel(ClientModel *_clientModel)
@@ -173,9 +185,8 @@ void SendCoinsDialog::setModel(WalletModel *_model)
 
         // MWEB Features
         connect(_model->getOptionsModel(), &OptionsModel::mwebFeaturesChanged, this, &SendCoinsDialog::mwebFeatureChanged);
-        ui->frameMWEBFeatures->setVisible(_model->getOptionsModel()->getMWEBFeatures());
-
         bool mweb_active = model->node().isMWEBActive();
+        ui->frameMWEBFeatures->setVisible(mweb_active && _model->getOptionsModel()->getMWEBFeatures());
         ui->pushButtonMWEBPegIn->setEnabled(mweb_active);
         ui->pushButtonMWEBPegIn->setToolTip(mweb_active ? "" : "Pegin is not available until MWEB activation");
 

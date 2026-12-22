@@ -10,7 +10,6 @@
 #include <QStackedWidget>
 
 class ClientModel;
-class NicknamesPage;
 class OverviewPage;
 class PlatformStyle;
 class ReceiveCoinsDialog;
@@ -60,7 +59,6 @@ private:
 
     OverviewPage *overviewPage;
     QWidget *transactionsPage;
-    NicknamesPage *nicknamesPage;
     ReceiveCoinsDialog *receiveCoinsPage;
     SendCoinsDialog *sendCoinsPage;
     AddressBookPage *usedSendingAddressesPage;
@@ -76,8 +74,6 @@ public Q_SLOTS:
     void gotoOverviewPage();
     /** Switch to history (transactions) page */
     void gotoHistoryPage();
-    /** Switch to nicknames page */
-    void gotoNicknamesPage();
     /** Switch to receive coins page */
     void gotoReceiveCoinsPage();
     /** Switch to send coins page */

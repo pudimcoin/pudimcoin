@@ -2723,8 +2723,19 @@ void CWallet::AvailableCoins(std::vector<COutputCoin>& vCoins, bool fOnlySafe, c
 
             if (!output.IsMWEB() && assets::g_assetdb) {
                 const OutputIndex& idx = output.GetIndex();
-                if (assets::g_assetdb->IsAssetOutPoint(boost::get<COutPoint>(idx)) &&
-                    (!coinControl || !coinControl->IsSelected(idx))) {
+                const COutPoint& outpt = boost::get<COutPoint>(idx);
+                bool is_asset_utxo = assets::g_assetdb->IsAssetOutPoint(outpt);
+                if (!is_asset_utxo && nDepth == 0 && wtx.tx) {
+                    int op_idx = -1;
+                    assets::AssetPayload payload;
+                    std::string parse_err;
+                    if (assets::FindAssetOpReturn(*wtx.tx, op_idx, payload, parse_err) == assets::ParseStatus::OK) {
+                        if (outpt.n == 1 || (payload.opcode == assets::AssetOpCode::HANDLE_TRANSFER && outpt.n == 2)) {
+                            is_asset_utxo = true;
+                        }
+                    }
+                }
+                if (is_asset_utxo && (!coinControl || !coinControl->IsSelected(idx))) {
                     continue;
                 }
             }

@@ -21,7 +21,9 @@ namespace Ui {
 }
 
 QT_BEGIN_NAMESPACE
+class QLabel;
 class QModelIndex;
+class QPushButton;
 QT_END_NAMESPACE
 
 /** Overview ("home") page widget */
@@ -44,6 +46,11 @@ public Q_SLOTS:
 Q_SIGNALS:
     void transactionClicked(const QModelIndex &index);
     void outOfSyncWarningClicked();
+    void registerHandleClicked();
+    void changeAddressClicked();
+
+protected:
+    void showEvent(QShowEvent *event) override;
 
 private:
     Ui::OverviewPage *ui;
@@ -54,6 +61,20 @@ private:
 
     TxViewDelegate *txdelegate;
     std::unique_ptr<TransactionFilterProxy> filter;
+
+    QLabel* m_primary_nick_label{nullptr};
+    QPushButton* m_nick_copy_btn{nullptr};
+    QPushButton* m_nick_manage_btn{nullptr};
+    QLabel* m_primary_addr_label{nullptr};
+    QPushButton* m_copy_addr_btn{nullptr};
+    QPushButton* m_change_addr_btn{nullptr};
+    QWidget* m_pending_label_box{nullptr};
+    QWidget* m_immature_label_box{nullptr};
+    QString m_primary_nick;
+    QString m_primary_addr;
+
+    void setupIdentityCard();
+    void refreshIdentityCard();
 
 private Q_SLOTS:
     void updateDisplayUnit();

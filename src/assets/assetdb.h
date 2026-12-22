@@ -10,6 +10,7 @@
 #include <sync.h>
 #include <uint256.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -26,17 +27,21 @@ struct OutPointAsset {
     SERIALIZE_METHODS(OutPointAsset, obj) { READWRITE(obj.type, obj.id); }
 };
 
-struct NicknameRecord {
-    std::string nickname;
+struct HandleRecord {
+    std::string handle;
     COutPoint outpoint;
     CScript owner_script;
     int32_t registered_height{0};
     int32_t updated_height{0};
     bool active{false};
+    bool has_offer{false};
+    COutPoint offer_outpoint;
+    CScript pending_target;
 
-    SERIALIZE_METHODS(NicknameRecord, obj)
+    SERIALIZE_METHODS(HandleRecord, obj)
     {
-        READWRITE(obj.nickname, obj.outpoint, obj.owner_script, obj.registered_height, obj.updated_height, obj.active);
+        READWRITE(obj.handle, obj.outpoint, obj.owner_script, obj.registered_height, obj.updated_height, obj.active,
+                  obj.has_offer, obj.offer_outpoint, obj.pending_target);
     }
 };
 
@@ -48,19 +53,28 @@ struct OutPointUndoEntry {
     SERIALIZE_METHODS(OutPointUndoEntry, obj) { READWRITE(obj.outpoint, obj.had_prev, obj.prev); }
 };
 
-struct NicknameUndoEntry {
-    std::string nickname;
+struct HandleUndoEntry {
+    std::string handle;
     bool had_prev{false};
-    NicknameRecord prev;
+    HandleRecord prev;
 
-    SERIALIZE_METHODS(NicknameUndoEntry, obj) { READWRITE(obj.nickname, obj.had_prev, obj.prev); }
+    SERIALIZE_METHODS(HandleUndoEntry, obj) { READWRITE(obj.handle, obj.had_prev, obj.prev); }
+};
+
+struct OwnerUndoEntry {
+    CScript owner_script;
+    bool had_prev{false};
+    std::string prev;
+
+    SERIALIZE_METHODS(OwnerUndoEntry, obj) { READWRITE(obj.owner_script, obj.had_prev, obj.prev); }
 };
 
 struct BlockAssetUndo {
     std::vector<OutPointUndoEntry> outpoints;
-    std::vector<NicknameUndoEntry> nicknames;
+    std::vector<HandleUndoEntry> handles;
+    std::vector<OwnerUndoEntry> owners;
 
-    SERIALIZE_METHODS(BlockAssetUndo, obj) { READWRITE(obj.outpoints, obj.nicknames); }
+    SERIALIZE_METHODS(BlockAssetUndo, obj) { READWRITE(obj.outpoints, obj.handles, obj.owners); }
 };
 
 class CAssetDB {
@@ -69,21 +83,27 @@ private:
     mutable CDBWrapper db;
 
     bool ReadOutPointLocked(const COutPoint& outpoint, OutPointAsset& out) const;
-    bool ReadNicknameLocked(const std::string& nickname, NicknameRecord& out) const;
+    bool ReadHandleLocked(const std::string& handle, HandleRecord& out) const;
 
 public:
     explicit CAssetDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
 
     bool IsAssetOutPoint(const COutPoint& outpoint) const;
     bool GetAssetByOutPoint(const COutPoint& outpoint, OutPointAsset& out) const;
-    bool GetNickname(const std::string& nickname, NicknameRecord& out) const;
-    bool NicknameExists(const std::string& nickname) const;
-    std::vector<NicknameRecord> ListNicknames(size_t count = 100, size_t skip = 0) const;
-    std::vector<NicknameRecord> ListNicknamesByOwner(const CScript& owner_script) const;
+    bool GetHandle(const std::string& handle, HandleRecord& out) const;
+    bool HandleExists(const std::string& handle) const;
+    bool OwnerHasHandle(const CScript& owner_script, std::string& out_handle) const;
+    std::vector<HandleRecord> ListHandles(size_t count = 100, size_t skip = 0) const;
+    std::vector<HandleRecord> ListHandlesByOwner(const CScript& owner_script) const;
+    std::vector<HandleRecord> ListPendingOffers() const;
 
     bool CheckTransaction(const CTransaction& tx, std::string& strError) const;
     bool ConnectBlock(const CBlock& block, const uint256& blockHash, int nHeight, bool fJustCheck, std::string& strError);
     bool DisconnectBlock(const uint256& blockHash, std::string& strError);
+    bool ReconcileWithChain(int chainHeight,
+                            const std::function<uint256(int)>& getBlockHash,
+                            const std::function<bool(int, CBlock&)>& readBlock,
+                            std::string& strError);
 };
 
 extern std::unique_ptr<CAssetDB> g_assetdb;
