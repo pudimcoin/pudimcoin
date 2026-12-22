@@ -13,6 +13,7 @@ static constexpr char DB_HANDLE = 'n';
 static constexpr char DB_OWNER = 'o';
 static constexpr char DB_COLLECTION = 'c';
 static constexpr char DB_NFT = 'a';
+static constexpr char DB_LISTING = 'm';
 static constexpr char DB_UNDO = 'r';
 static constexpr char DB_BEST_HEIGHT = 'B';
 static constexpr char DB_HEIGHT_HASH = 'H';
@@ -30,11 +31,13 @@ private:
     std::map<CScript, std::pair<bool, std::string>> m_owners;
     std::map<uint256, std::pair<bool, CollectionRecord>> m_collections;
     std::map<uint256, std::pair<bool, NftRecord>> m_nfts;
+    std::map<uint256, std::pair<bool, ListingRecord>> m_listings;
     std::map<COutPoint, std::pair<bool, OutPointAsset>> m_orig_outpoints;
     std::map<std::string, std::pair<bool, HandleRecord>> m_orig_handles;
     std::map<CScript, std::pair<bool, std::string>> m_orig_owners;
     std::map<uint256, std::pair<bool, CollectionRecord>> m_orig_collections;
     std::map<uint256, std::pair<bool, NftRecord>> m_orig_nfts;
+    std::map<uint256, std::pair<bool, ListingRecord>> m_orig_listings;
 
 public:
     explicit AssetOverlay(const CDBWrapper& db) : m_db(db) {}
@@ -94,6 +97,17 @@ public:
         return m_db.Read(std::make_pair(DB_NFT, nft_id), out);
     }
 
+    bool GetListing(const uint256& nft_id, ListingRecord& out) const
+    {
+        auto it = m_listings.find(nft_id);
+        if (it != m_listings.end()) {
+            if (!it->second.first) return false;
+            out = it->second.second;
+            return true;
+        }
+        return m_db.Read(std::make_pair(DB_LISTING, nft_id), out);
+    }
+
     void SnapshotOutPoint(const COutPoint& outpoint)
     {
         if (m_orig_outpoints.count(outpoint) == 0) {
@@ -139,6 +153,15 @@ public:
         }
     }
 
+    void SnapshotListing(const uint256& nft_id)
+    {
+        if (m_orig_listings.count(nft_id) == 0) {
+            ListingRecord prev;
+            bool exists = m_db.Read(std::make_pair(DB_LISTING, nft_id), prev);
+            m_orig_listings[nft_id] = std::make_pair(exists, prev);
+        }
+    }
+
     void SetOutPoint(const COutPoint& outpoint, const OutPointAsset& asset)
     {
         SnapshotOutPoint(outpoint);
@@ -181,6 +204,12 @@ public:
         m_nfts[nft_id] = std::make_pair(true, rec);
     }
 
+    void SetListing(const uint256& nft_id, const ListingRecord& rec)
+    {
+        SnapshotListing(nft_id);
+        m_listings[nft_id] = std::make_pair(true, rec);
+    }
+
     void WriteToBatch(CDBBatch& batch, const uint256& blockHash) const
     {
         for (const auto& kv : m_outpoints) {
@@ -218,9 +247,16 @@ public:
                 batch.Erase(std::make_pair(DB_NFT, kv.first));
             }
         }
+        for (const auto& kv : m_listings) {
+            if (kv.second.first) {
+                batch.Write(std::make_pair(DB_LISTING, kv.first), kv.second.second);
+            } else {
+                batch.Erase(std::make_pair(DB_LISTING, kv.first));
+            }
+        }
 
         if (!m_orig_outpoints.empty() || !m_orig_handles.empty() || !m_orig_owners.empty() ||
-            !m_orig_collections.empty() || !m_orig_nfts.empty()) {
+            !m_orig_collections.empty() || !m_orig_nfts.empty() || !m_orig_listings.empty()) {
             BlockAssetUndo undo;
             undo.outpoints.reserve(m_orig_outpoints.size());
             for (const auto& kv : m_orig_outpoints) {
@@ -261,6 +297,14 @@ public:
                 entry.had_prev = kv.second.first;
                 entry.prev = kv.second.second;
                 undo.nfts.push_back(std::move(entry));
+            }
+            undo.listings.reserve(m_orig_listings.size());
+            for (const auto& kv : m_orig_listings) {
+                ListingUndoEntry entry;
+                entry.nft_id = kv.first;
+                entry.had_prev = kv.second.first;
+                entry.prev = kv.second.second;
+                undo.listings.push_back(std::move(entry));
             }
             batch.Write(std::make_pair(DB_UNDO, blockHash), undo);
         }
@@ -779,6 +823,216 @@ bool ValidateAndApplyTx(const CTransaction& tx, int nHeight, AssetOverlay& overl
             return true;
         }
 
+        case AssetOpCode::MARKET_LIST: {
+            if (spent_assets.size() != 1 ||
+                spent_assets[0].second.type != static_cast<uint8_t>(AssetType::NFT) ||
+                spent_assets[0].second.id != payload.nft_id.GetHex()) {
+                strError = "bad-market-list: must spend exact nft UTXO";
+                return false;
+            }
+            if (tx.vout.size() < 3) {
+                strError = "bad-market-list: missing seller and buy ticket outputs";
+                return false;
+            }
+            NftRecord rec;
+            if (!overlay.GetNft(payload.nft_id, rec) || !rec.active || rec.outpoint != spent_assets[0].first) {
+                strError = "bad-market-list: nft state mismatch";
+                return false;
+            }
+            ListingRecord existing_listing;
+            if (overlay.GetListing(payload.nft_id, existing_listing) && existing_listing.active) {
+                strError = "bad-market-list: nft already listed";
+                return false;
+            }
+            if (tx.vout[1].nValue != ASSET_UTXO_VALUE || tx.vout[1].scriptPubKey != rec.owner_script) {
+                strError = "bad-market-list: output 1 must remain with seller";
+                return false;
+            }
+            if (tx.vout[2].nValue != ASSET_UTXO_VALUE || tx.vout[2].scriptPubKey != GetMarketBuyTicketScriptPubKey()) {
+                strError = "bad-market-list: output 2 must be valid market buy ticket";
+                return false;
+            }
+
+            COutPoint seller_op(tx.GetHash(), 1);
+            COutPoint ticket_op(tx.GetHash(), 2);
+            OutPointAsset seller_asset{static_cast<uint8_t>(AssetType::MARKET_LISTING), payload.nft_id.GetHex()};
+            OutPointAsset ticket_asset{static_cast<uint8_t>(AssetType::MARKET_BUY_TICKET), payload.nft_id.GetHex()};
+
+            overlay.EraseOutPoint(spent_assets[0].first);
+            overlay.SetOutPoint(seller_op, seller_asset);
+            overlay.SetOutPoint(ticket_op, ticket_asset);
+
+            ListingRecord listing;
+            listing.nft_id = payload.nft_id;
+            listing.seller_outpoint = seller_op;
+            listing.buy_ticket_outpoint = ticket_op;
+            listing.seller_script = rec.owner_script;
+            listing.price = payload.price;
+            listing.allowed_buyers = payload.allowed_buyers;
+            listing.listed_height = nHeight;
+            listing.active = true;
+            overlay.SetListing(payload.nft_id, listing);
+
+            rec.outpoint = seller_op;
+            rec.updated_height = nHeight;
+            overlay.SetNft(payload.nft_id, rec);
+            return true;
+        }
+
+        case AssetOpCode::MARKET_CANCEL: {
+            if (spent_assets.size() != 1 ||
+                spent_assets[0].second.type != static_cast<uint8_t>(AssetType::MARKET_LISTING) ||
+                spent_assets[0].second.id != payload.nft_id.GetHex()) {
+                strError = "bad-market-cancel: must spend exact seller listing UTXO";
+                return false;
+            }
+            if (tx.vout.size() < 2) {
+                strError = "bad-market-cancel: missing nft return output";
+                return false;
+            }
+            ListingRecord listing;
+            if (!overlay.GetListing(payload.nft_id, listing) || !listing.active ||
+                listing.seller_outpoint != spent_assets[0].first) {
+                strError = "bad-market-cancel: listing state mismatch";
+                return false;
+            }
+            if (tx.vout[1].nValue != ASSET_UTXO_VALUE || tx.vout[1].scriptPubKey != listing.seller_script) {
+                strError = "bad-market-cancel: output 1 must return nft to seller";
+                return false;
+            }
+            NftRecord rec;
+            if (!overlay.GetNft(payload.nft_id, rec) || !rec.active) {
+                strError = "bad-market-cancel: nft missing";
+                return false;
+            }
+
+            COutPoint restored_op(tx.GetHash(), 1);
+            OutPointAsset nft_asset{static_cast<uint8_t>(AssetType::NFT), payload.nft_id.GetHex()};
+            overlay.EraseOutPoint(listing.seller_outpoint);
+            overlay.EraseOutPoint(listing.buy_ticket_outpoint);
+            overlay.SetOutPoint(restored_op, nft_asset);
+
+            listing.active = false;
+            listing.seller_outpoint.SetNull();
+            listing.buy_ticket_outpoint.SetNull();
+            overlay.SetListing(payload.nft_id, listing);
+
+            rec.outpoint = restored_op;
+            rec.updated_height = nHeight;
+            overlay.SetNft(payload.nft_id, rec);
+            return true;
+        }
+
+        case AssetOpCode::MARKET_BUY: {
+            if (spent_assets.size() != 1 ||
+                spent_assets[0].second.type != static_cast<uint8_t>(AssetType::MARKET_BUY_TICKET) ||
+                spent_assets[0].second.id != payload.nft_id.GetHex()) {
+                strError = "bad-market-buy: must spend exact market buy ticket UTXO";
+                return false;
+            }
+            if (tx.vout.size() < 3) {
+                strError = "bad-market-buy: missing buyer nft output and seller payment output";
+                return false;
+            }
+            ListingRecord listing;
+            if (!overlay.GetListing(payload.nft_id, listing) || !listing.active ||
+                listing.buy_ticket_outpoint != spent_assets[0].first) {
+                strError = "bad-market-buy: listing state mismatch";
+                return false;
+            }
+            if (tx.vout[1].nValue != ASSET_UTXO_VALUE || tx.vout[1].scriptPubKey.IsUnspendable()) {
+                strError = "bad-market-buy: invalid buyer nft output";
+                return false;
+            }
+            if (!listing.allowed_buyers.empty()) {
+                bool allowed = false;
+                for (const CScript& s : listing.allowed_buyers) {
+                    if (s == tx.vout[1].scriptPubKey) {
+                        allowed = true;
+                        break;
+                    }
+                }
+                if (!allowed) {
+                    strError = "bad-market-buy: buyer is not in allowed buyers list";
+                    return false;
+                }
+            }
+            if (tx.vout[2].scriptPubKey != listing.seller_script || tx.vout[2].nValue < listing.price) {
+                strError = "bad-market-buy: output 2 must pay full listing price to seller";
+                return false;
+            }
+            NftRecord rec;
+            if (!overlay.GetNft(payload.nft_id, rec) || !rec.active) {
+                strError = "bad-market-buy: nft missing";
+                return false;
+            }
+
+            COutPoint buyer_op(tx.GetHash(), 1);
+            OutPointAsset nft_asset{static_cast<uint8_t>(AssetType::NFT), payload.nft_id.GetHex()};
+            overlay.EraseOutPoint(listing.seller_outpoint);
+            overlay.EraseOutPoint(listing.buy_ticket_outpoint);
+            overlay.SetOutPoint(buyer_op, nft_asset);
+
+            listing.active = false;
+            listing.seller_outpoint.SetNull();
+            listing.buy_ticket_outpoint.SetNull();
+            overlay.SetListing(payload.nft_id, listing);
+
+            rec.outpoint = buyer_op;
+            rec.owner_script = tx.vout[1].scriptPubKey;
+            rec.updated_height = nHeight;
+            overlay.SetNft(payload.nft_id, rec);
+            return true;
+        }
+
+        case AssetOpCode::ASSET_TRADE: {
+            const size_t cnt = payload.trade_nft_ids.size();
+            if (spent_assets.size() != cnt) {
+                strError = "bad-asset-trade: spent asset count mismatch";
+                return false;
+            }
+            if (tx.vout.size() < 1 + cnt) {
+                strError = "bad-asset-trade: missing nft outputs";
+                return false;
+            }
+            std::map<std::string, COutPoint> spent_by_id;
+            for (const auto& sp : spent_assets) {
+                if (sp.second.type != static_cast<uint8_t>(AssetType::NFT)) {
+                    strError = "bad-asset-trade: only unlisted nft UTXOs can be traded";
+                    return false;
+                }
+                spent_by_id[sp.second.id] = sp.first;
+            }
+            for (size_t i = 0; i < cnt; ++i) {
+                const uint256& id = payload.trade_nft_ids[i];
+                const std::string hex_id = id.GetHex();
+                auto it = spent_by_id.find(hex_id);
+                if (it == spent_by_id.end()) {
+                    strError = "bad-asset-trade: missing nft UTXO input";
+                    return false;
+                }
+                if (tx.vout[1 + i].nValue != ASSET_UTXO_VALUE || tx.vout[1 + i].scriptPubKey.IsUnspendable()) {
+                    strError = "bad-asset-trade: invalid nft output value or script";
+                    return false;
+                }
+                NftRecord rec;
+                if (!overlay.GetNft(id, rec) || !rec.active || rec.outpoint != it->second) {
+                    strError = "bad-asset-trade: nft state mismatch";
+                    return false;
+                }
+                COutPoint new_op(tx.GetHash(), static_cast<uint32_t>(1 + i));
+                OutPointAsset nft_asset{static_cast<uint8_t>(AssetType::NFT), hex_id};
+                overlay.EraseOutPoint(it->second);
+                overlay.SetOutPoint(new_op, nft_asset);
+
+                rec.outpoint = new_op;
+                rec.owner_script = tx.vout[1 + i].scriptPubKey;
+                rec.updated_height = nHeight;
+                overlay.SetNft(id, rec);
+            }
+            return true;
+        }
+
         default:
             strError = "bad-asset-opcode: unsupported operation";
             return false;
@@ -810,6 +1064,11 @@ bool CAssetDB::ReadCollectionLocked(const uint256& collection_id, CollectionReco
 bool CAssetDB::ReadNftLocked(const uint256& nft_id, NftRecord& out) const
 {
     return db.Read(std::make_pair(DB_NFT, nft_id), out);
+}
+
+bool CAssetDB::ReadListingLocked(const uint256& nft_id, ListingRecord& out) const
+{
+    return db.Read(std::make_pair(DB_LISTING, nft_id), out);
 }
 
 bool CAssetDB::IsAssetOutPoint(const COutPoint& outpoint) const
@@ -981,6 +1240,39 @@ std::vector<NftRecord> CAssetDB::ListNfts(size_t count, size_t skip, const uint2
     return result;
 }
 
+bool CAssetDB::GetListing(const uint256& nft_id, ListingRecord& out) const
+{
+    LOCK(cs_assets);
+    return ReadListingLocked(nft_id, out) && out.active;
+}
+
+std::vector<ListingRecord> CAssetDB::ListListings(size_t count, size_t skip) const
+{
+    LOCK(cs_assets);
+    std::vector<ListingRecord> result;
+    std::unique_ptr<CDBIterator> pcursor(db.NewIterator());
+    pcursor->Seek(std::make_pair(DB_LISTING, uint256()));
+    size_t seen = 0;
+    while (pcursor->Valid()) {
+        std::pair<char, uint256> key;
+        if (!pcursor->GetKey(key) || key.first != DB_LISTING) {
+            break;
+        }
+        ListingRecord rec;
+        if (pcursor->GetValue(rec) && rec.active) {
+            if (seen >= skip) {
+                result.push_back(std::move(rec));
+                if (result.size() >= count) {
+                    break;
+                }
+            }
+            seen++;
+        }
+        pcursor->Next();
+    }
+    return result;
+}
+
 bool CAssetDB::CheckTransaction(const CTransaction& tx, std::string& strError) const
 {
     LOCK(cs_assets);
@@ -1062,6 +1354,13 @@ bool CAssetDB::DisconnectBlock(const uint256& blockHash, std::string& strError)
                 batch.Write(std::make_pair(DB_NFT, entry.nft_id), entry.prev);
             } else {
                 batch.Erase(std::make_pair(DB_NFT, entry.nft_id));
+            }
+        }
+        for (const auto& entry : undo.listings) {
+            if (entry.had_prev) {
+                batch.Write(std::make_pair(DB_LISTING, entry.nft_id), entry.prev);
+            } else {
+                batch.Erase(std::make_pair(DB_LISTING, entry.nft_id));
             }
         }
         batch.Erase(std::make_pair(DB_UNDO, blockHash));

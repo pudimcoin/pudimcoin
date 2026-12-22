@@ -106,6 +106,7 @@ void BlockAssembler::resetBlock()
     nFees = 0;
     m_block_handles.clear();
     m_block_handle_owners.clear();
+    m_block_nfts.clear();
 }
 
 Optional<int64_t> BlockAssembler::m_last_block_num_txs{nullopt};
@@ -274,6 +275,14 @@ bool BlockAssembler::AddToBlock(CTxMemPool::txiter iter)
         if (!payload.handle.empty() && m_block_handles.count(payload.handle) > 0) {
             return false;
         }
+        if (!payload.nft_id.IsNull() && m_block_nfts.count(payload.nft_id) > 0) {
+            return false;
+        }
+        for (const uint256& tid : payload.trade_nft_ids) {
+            if (m_block_nfts.count(tid) > 0) {
+                return false;
+            }
+        }
         const bool assigns_owner = (payload.opcode == assets::AssetOpCode::HANDLE_REGISTER ||
                                     payload.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&
                                    iter->GetTx().vout.size() >= 2;
@@ -282,6 +291,12 @@ bool BlockAssembler::AddToBlock(CTxMemPool::txiter iter)
         }
         if (!payload.handle.empty()) {
             m_block_handles.insert(payload.handle);
+        }
+        if (!payload.nft_id.IsNull()) {
+            m_block_nfts.insert(payload.nft_id);
+        }
+        for (const uint256& tid : payload.trade_nft_ids) {
+            m_block_nfts.insert(tid);
         }
         if (assigns_owner) {
             m_block_handle_owners.insert(iter->GetTx().vout[1].scriptPubKey);

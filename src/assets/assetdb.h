@@ -84,6 +84,23 @@ struct NftRecord {
     }
 };
 
+struct ListingRecord {
+    uint256 nft_id;
+    COutPoint seller_outpoint;
+    COutPoint buy_ticket_outpoint;
+    CScript seller_script;
+    CAmount price{0};
+    std::vector<CScript> allowed_buyers;
+    int32_t listed_height{0};
+    bool active{false};
+
+    SERIALIZE_METHODS(ListingRecord, obj)
+    {
+        READWRITE(obj.nft_id, obj.seller_outpoint, obj.buy_ticket_outpoint, obj.seller_script,
+                  obj.price, obj.allowed_buyers, obj.listed_height, obj.active);
+    }
+};
+
 struct OutPointUndoEntry {
     COutPoint outpoint;
     bool had_prev{false};
@@ -124,14 +141,23 @@ struct NftUndoEntry {
     SERIALIZE_METHODS(NftUndoEntry, obj) { READWRITE(obj.nft_id, obj.had_prev, obj.prev); }
 };
 
+struct ListingUndoEntry {
+    uint256 nft_id;
+    bool had_prev{false};
+    ListingRecord prev;
+
+    SERIALIZE_METHODS(ListingUndoEntry, obj) { READWRITE(obj.nft_id, obj.had_prev, obj.prev); }
+};
+
 struct BlockAssetUndo {
     std::vector<OutPointUndoEntry> outpoints;
     std::vector<HandleUndoEntry> handles;
     std::vector<OwnerUndoEntry> owners;
     std::vector<CollectionUndoEntry> collections;
     std::vector<NftUndoEntry> nfts;
+    std::vector<ListingUndoEntry> listings;
 
-    SERIALIZE_METHODS(BlockAssetUndo, obj) { READWRITE(obj.outpoints, obj.handles, obj.owners, obj.collections, obj.nfts); }
+    SERIALIZE_METHODS(BlockAssetUndo, obj) { READWRITE(obj.outpoints, obj.handles, obj.owners, obj.collections, obj.nfts, obj.listings); }
 };
 
 class CAssetDB {
@@ -143,6 +169,7 @@ private:
     bool ReadHandleLocked(const std::string& handle, HandleRecord& out) const;
     bool ReadCollectionLocked(const uint256& collection_id, CollectionRecord& out) const;
     bool ReadNftLocked(const uint256& nft_id, NftRecord& out) const;
+    bool ReadListingLocked(const uint256& nft_id, ListingRecord& out) const;
 
 public:
     explicit CAssetDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
@@ -160,6 +187,8 @@ public:
     std::vector<CollectionRecord> ListCollections(size_t count = 100, size_t skip = 0) const;
     bool GetNft(const uint256& nft_id, NftRecord& out) const;
     std::vector<NftRecord> ListNfts(size_t count = 100, size_t skip = 0, const uint256& collection_filter = uint256()) const;
+    bool GetListing(const uint256& nft_id, ListingRecord& out) const;
+    std::vector<ListingRecord> ListListings(size_t count = 100, size_t skip = 0) const;
 
     bool CheckTransaction(const CTransaction& tx, std::string& strError) const;
     bool ConnectBlock(const CBlock& block, const uint256& blockHash, int nHeight, bool fJustCheck, std::string& strError);

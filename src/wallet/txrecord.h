@@ -99,6 +99,10 @@ public:
         NftTransfer,
         NftBurn,
         NftUpdateUri,
+        MarketList,
+        MarketCancel,
+        MarketBuy,
+        AssetTrade,
     };
 
     Type type{Type::Other};

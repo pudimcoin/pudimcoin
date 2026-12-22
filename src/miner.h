@@ -162,6 +162,7 @@ private:
     const CTxMemPool& m_mempool;
     std::set<std::string> m_block_handles;
     std::set<CScript> m_block_handle_owners;
+    std::set<uint256> m_block_nfts;
 
 public:
     struct Options {

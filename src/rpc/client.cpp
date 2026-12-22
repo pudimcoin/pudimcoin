@@ -195,6 +195,13 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "listcollections", 1, "skip" },
     { "listnfts", 0, "count" },
     { "listnfts", 1, "skip" },
+    { "listlistings", 0, "count" },
+    { "listlistings", 1, "skip" },
+    { "listnftforsale", 1, "price" },
+    { "listnftforsale", 2, "allowed_buyers" },
+    { "createtradeoffer", 0, "my_nfts" },
+    { "createtradeoffer", 1, "their_nfts" },
+    { "createtradeoffer", 3, "my_pudim" },
 };
 // clang-format on
 

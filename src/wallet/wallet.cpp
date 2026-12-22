@@ -2734,8 +2734,11 @@ void CWallet::AvailableCoins(std::vector<COutputCoin>& vCoins, bool fOnlySafe, c
                                                       payload.opcode != assets::AssetOpCode::HANDLE_REJECT &&
                                                       payload.opcode != assets::AssetOpCode::NFT_BURN);
                         const bool has_vout2_asset = (payload.opcode == assets::AssetOpCode::HANDLE_TRANSFER) ||
+                                                     (payload.opcode == assets::AssetOpCode::MARKET_LIST) ||
                                                      (payload.opcode == assets::AssetOpCode::NFT_MINT && payload.has_collection);
-                        if ((has_vout1_asset && outpt.n == 1) || (has_vout2_asset && outpt.n == 2)) {
+                        const bool is_trade_asset = (payload.opcode == assets::AssetOpCode::ASSET_TRADE &&
+                                                     outpt.n >= 1 && outpt.n <= payload.trade_nft_ids.size());
+                        if ((has_vout1_asset && outpt.n == 1) || (has_vout2_asset && outpt.n == 2) || is_trade_asset) {
                             is_asset_utxo = true;
                         }
                     }
@@ -3238,8 +3241,10 @@ void CWallet::CommitTransaction(CTransactionRef tx, mapValue_t mapValue, std::ve
     // Notify that old coins are spent
     for (const CTxInput& txin : tx->GetInputs()) {
         CWalletTx* coin = FindPrevTx(txin);
-        coin->MarkDirty();
-        NotifyTransactionChanged(this, coin->GetHash(), CT_UPDATED);
+        if (coin) {
+            coin->MarkDirty();
+            NotifyTransactionChanged(this, coin->GetHash(), CT_UPDATED);
+        }
     }
 
     // Get the inserted-CWalletTx from mapWallet so that the

@@ -8,6 +8,7 @@
 #include <qt/askpassphrasedialog.h>
 #include <qt/clientmodel.h>
 #include <qt/guiutil.h>
+#include <qt/marketplacepage.h>
 #include <qt/nftspage.h>
 #include <qt/psbtoperationsdialog.h>
 #include <qt/optionsmodel.h>
@@ -62,6 +63,7 @@ WalletView::WalletView(const PlatformStyle *_platformStyle, QWidget *parent):
     receiveCoinsPage = new ReceiveCoinsDialog(platformStyle);
     sendCoinsPage = new SendCoinsDialog(platformStyle);
     nftsPage = new NftsPage(platformStyle, this);
+    marketplacePage = new MarketplacePage(platformStyle, this);
 
     usedSendingAddressesPage = new AddressBookPage(platformStyle, AddressBookPage::ForEditing, AddressBookPage::SendingTab, this);
     usedReceivingAddressesPage = new AddressBookPage(platformStyle, AddressBookPage::ForEditing, AddressBookPage::ReceivingTab, this);
@@ -71,6 +73,7 @@ WalletView::WalletView(const PlatformStyle *_platformStyle, QWidget *parent):
     addWidget(receiveCoinsPage);
     addWidget(sendCoinsPage);
     addWidget(nftsPage);
+    addWidget(marketplacePage);
 
     connect(usedReceivingAddressesPage, &AddressBookPage::sendCoins, this, &WalletView::gotoSendCoinsPage);
     connect(overviewPage, &OverviewPage::changeAddressClicked, this, &WalletView::usedReceivingAddresses);
@@ -110,6 +113,7 @@ void WalletView::setClientModel(ClientModel *_clientModel)
     overviewPage->setClientModel(_clientModel);
     sendCoinsPage->setClientModel(_clientModel);
     nftsPage->setClientModel(_clientModel);
+    marketplacePage->setClientModel(_clientModel);
     if (walletModel) walletModel->setClientModel(_clientModel);
 }
 
@@ -123,6 +127,7 @@ void WalletView::setWalletModel(WalletModel *_walletModel)
     receiveCoinsPage->setModel(_walletModel);
     sendCoinsPage->setModel(_walletModel);
     nftsPage->setWalletModel(_walletModel);
+    marketplacePage->setWalletModel(_walletModel);
     usedReceivingAddressesPage->setModel(_walletModel ? _walletModel->getAddressTableModel() : nullptr);
     usedSendingAddressesPage->setModel(_walletModel ? _walletModel->getAddressTableModel() : nullptr);
 
@@ -183,6 +188,12 @@ void WalletView::gotoNftsPage()
 {
     nftsPage->refreshAll();
     setCurrentWidget(nftsPage);
+}
+
+void WalletView::gotoMarketplacePage()
+{
+    marketplacePage->refreshListings();
+    setCurrentWidget(marketplacePage);
 }
 
 void WalletView::gotoReceiveCoinsPage()

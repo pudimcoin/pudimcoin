@@ -1050,6 +1050,19 @@ bool MemPoolAccept::ConsensusScriptChecks(ATMPArgs& args, Workspace& ws, Precomp
                 if (!payload.handle.empty() && other_payload.handle == payload.handle) {
                     return state.Invalid(TxValidationResult::TX_CONFLICT, "bad-handle-mempool-conflict: handle operation already pending in mempool");
                 }
+                if (!payload.nft_id.IsNull() && other_payload.nft_id == payload.nft_id) {
+                    return state.Invalid(TxValidationResult::TX_CONFLICT, "bad-nft-mempool-conflict: nft operation already pending in mempool");
+                }
+                for (const uint256& tid : payload.trade_nft_ids) {
+                    if (other_payload.nft_id == tid ||
+                        std::find(other_payload.trade_nft_ids.begin(), other_payload.trade_nft_ids.end(), tid) != other_payload.trade_nft_ids.end()) {
+                        return state.Invalid(TxValidationResult::TX_CONFLICT, "bad-nft-mempool-conflict: nft in trade already pending in mempool");
+                    }
+                }
+                if (!payload.nft_id.IsNull() &&
+                    std::find(other_payload.trade_nft_ids.begin(), other_payload.trade_nft_ids.end(), payload.nft_id) != other_payload.trade_nft_ids.end()) {
+                    return state.Invalid(TxValidationResult::TX_CONFLICT, "bad-nft-mempool-conflict: nft already in pending trade in mempool");
+                }
                 if (assigns_owner &&
                     (other_payload.opcode == assets::AssetOpCode::HANDLE_REGISTER ||
                      other_payload.opcode == assets::AssetOpCode::HANDLE_ACCEPT) &&

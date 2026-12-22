@@ -14,10 +14,14 @@ class PlatformStyle;
 class WalletModel;
 
 class QLabel;
+class QLineEdit;
+class QListWidget;
 class QMovie;
+class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
 class QResizeEvent;
+class QDoubleSpinBox;
 class QStackedWidget;
 class QTableWidget;
 class QTabWidget;
@@ -43,6 +47,8 @@ private Q_SLOTS:
     void onCreateCollectionClicked();
     void onMintNftClicked(const QString& preselectedCollectionId = QString());
     void onTransferNftClicked();
+    void onSellNftClicked();
+    void onCancelListingClicked();
     void onUpdateUriClicked();
     void onBurnNftClicked();
     void onCopyNftIdClicked();
@@ -51,6 +57,10 @@ private Q_SLOTS:
     void onPlayAudioClicked();
     void onOpenLinkClicked();
     void onForceDownloadClicked();
+    void onLoadCounterpartyNftsClicked();
+    void onCreateTradeOfferClicked();
+    void onInspectTradeOfferClicked();
+    void onAcceptTradeOfferClicked();
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -68,6 +78,8 @@ private:
         QString owner_handle;
         QString creator_address;
         QString creator_handle;
+        bool listed{false};
+        double listing_price{0.0};
         int minted_height{0};
         bool pending{false};
         QString pending_action;
@@ -118,9 +130,20 @@ private:
     QLabel* detailStatusLabel{nullptr};
 
     QPushButton* transferNftBtn{nullptr};
+    QPushButton* sellNftBtn{nullptr};
+    QPushButton* cancelListingBtn{nullptr};
     QPushButton* updateUriBtn{nullptr};
     QPushButton* burnNftBtn{nullptr};
     QPushButton* copyNftIdBtn{nullptr};
+
+    QLineEdit* tradeCounterpartyEdit{nullptr};
+    QListWidget* tradeMyNftsList{nullptr};
+    QListWidget* tradeTheirNftsList{nullptr};
+    QDoubleSpinBox* tradeMyPudimSpin{nullptr};
+    QPlainTextEdit* tradeOutCodeEdit{nullptr};
+    QPlainTextEdit* tradeInCodeEdit{nullptr};
+    QLabel* tradeInspectLabel{nullptr};
+    QPushButton* tradeAcceptBtn{nullptr};
 
     QPushButton* mintInColBtn{nullptr};
     QPushButton* copyColIdBtn{nullptr};

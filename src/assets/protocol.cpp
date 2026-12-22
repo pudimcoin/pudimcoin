@@ -1,7 +1,10 @@
 #include <assets/protocol.h>
 
+#include <script/standard.h>
+
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 namespace assets {
 
@@ -46,6 +49,24 @@ bool IsValidHandle(const std::string& normalized)
 }
 
 namespace {
+
+void AppendUint64LE(std::vector<unsigned char>& out, uint64_t v)
+{
+    for (int i = 0; i < 8; ++i) {
+        out.push_back(static_cast<unsigned char>((v >> (8 * i)) & 0xFF));
+    }
+}
+
+bool ReadUint64LE(const std::vector<unsigned char>& data, size_t& pos, uint64_t& out)
+{
+    if (pos + 8 > data.size()) return false;
+    out = 0;
+    for (int i = 0; i < 8; ++i) {
+        out |= (static_cast<uint64_t>(data[pos + i]) << (8 * i));
+    }
+    pos += 8;
+    return true;
+}
 
 void AppendUint32LE(std::vector<unsigned char>& out, uint32_t v)
 {
@@ -196,6 +217,22 @@ CScript BuildNftBurnOpReturn(const uint256& nft_id)
     return CScript() << OP_RETURN << data;
 }
 
+CScript GetMarketBuyTicketRedeemScript()
+{
+    return CScript() << OP_TRUE;
+}
+
+CScript GetMarketBuyTicketScriptPubKey()
+{
+    return GetScriptForDestination(ScriptHash(GetMarketBuyTicketRedeemScript()));
+}
+
+CScript GetMarketBuyTicketScriptSig()
+{
+    const CScript redeem = GetMarketBuyTicketRedeemScript();
+    return CScript() << std::vector<unsigned char>(redeem.begin(), redeem.end());
+}
+
 CScript BuildNftUpdateUriOpReturn(const uint256& nft_id, const std::string& new_uri)
 {
     std::vector<unsigned char> data;
@@ -205,6 +242,59 @@ CScript BuildNftUpdateUriOpReturn(const uint256& nft_id, const std::string& new_
     data.push_back(static_cast<uint8_t>(AssetOpCode::NFT_UPDATE_URI));
     AppendUint256(data, nft_id);
     AppendString8(data, new_uri);
+    return CScript() << OP_RETURN << data;
+}
+
+CScript BuildMarketListOpReturn(const uint256& nft_id, CAmount price, const std::vector<CScript>& allowed_buyers)
+{
+    std::vector<unsigned char> data;
+    data.reserve(47 + allowed_buyers.size() * 32);
+    data.insert(data.end(), ASSET_MAGIC, ASSET_MAGIC + 4);
+    data.push_back(ASSET_PROTOCOL_VERSION);
+    data.push_back(static_cast<uint8_t>(AssetOpCode::MARKET_LIST));
+    AppendUint256(data, nft_id);
+    AppendUint64LE(data, static_cast<uint64_t>(price));
+    data.push_back(static_cast<unsigned char>(allowed_buyers.size()));
+    for (const CScript& s : allowed_buyers) {
+        data.push_back(static_cast<unsigned char>(s.size()));
+        data.insert(data.end(), s.begin(), s.end());
+    }
+    return CScript() << OP_RETURN << data;
+}
+
+CScript BuildMarketCancelOpReturn(const uint256& nft_id)
+{
+    std::vector<unsigned char> data;
+    data.reserve(38);
+    data.insert(data.end(), ASSET_MAGIC, ASSET_MAGIC + 4);
+    data.push_back(ASSET_PROTOCOL_VERSION);
+    data.push_back(static_cast<uint8_t>(AssetOpCode::MARKET_CANCEL));
+    AppendUint256(data, nft_id);
+    return CScript() << OP_RETURN << data;
+}
+
+CScript BuildMarketBuyOpReturn(const uint256& nft_id)
+{
+    std::vector<unsigned char> data;
+    data.reserve(38);
+    data.insert(data.end(), ASSET_MAGIC, ASSET_MAGIC + 4);
+    data.push_back(ASSET_PROTOCOL_VERSION);
+    data.push_back(static_cast<uint8_t>(AssetOpCode::MARKET_BUY));
+    AppendUint256(data, nft_id);
+    return CScript() << OP_RETURN << data;
+}
+
+CScript BuildAssetTradeOpReturn(const std::vector<uint256>& nft_ids)
+{
+    std::vector<unsigned char> data;
+    data.reserve(7 + nft_ids.size() * 32);
+    data.insert(data.end(), ASSET_MAGIC, ASSET_MAGIC + 4);
+    data.push_back(ASSET_PROTOCOL_VERSION);
+    data.push_back(static_cast<uint8_t>(AssetOpCode::ASSET_TRADE));
+    data.push_back(static_cast<unsigned char>(nft_ids.size()));
+    for (const uint256& id : nft_ids) {
+        AppendUint256(data, id);
+    }
     return CScript() << OP_RETURN << data;
 }
 
@@ -335,6 +425,83 @@ ParseStatus ParseAssetOpReturn(const CScript& script, AssetPayload& out, std::st
             }
             if (out.uri.empty() || !IsValidAssetText(out.uri, ASSET_URI_MAX_LEN)) {
                 err = "invalid or empty nft uri";
+                return ParseStatus::INVALID;
+            }
+            return ParseStatus::OK;
+        }
+        case AssetOpCode::MARKET_LIST: {
+            uint64_t raw_price = 0;
+            if (!ReadUint256(data, pos, out.nft_id) || out.nft_id.IsNull() ||
+                !ReadUint64LE(data, pos, raw_price) || pos + 1 > data.size()) {
+                err = "malformed market list payload";
+                return ParseStatus::INVALID;
+            }
+            if (raw_price < static_cast<uint64_t>(ASSET_UTXO_VALUE) || raw_price > static_cast<uint64_t>(MAX_MONEY)) {
+                err = "invalid market listing price (must be at least 0.0001 PUDIM)";
+                return ParseStatus::INVALID;
+            }
+            out.price = static_cast<CAmount>(raw_price);
+            const size_t buyer_count = data[pos++];
+            if (buyer_count > MARKET_MAX_ALLOWED_BUYERS) {
+                err = "too many allowed buyers";
+                return ParseStatus::INVALID;
+            }
+            out.allowed_buyers.reserve(buyer_count);
+            std::set<CScript> seen_buyers;
+            for (size_t i = 0; i < buyer_count; ++i) {
+                if (pos + 1 > data.size()) {
+                    err = "truncated allowed buyer script";
+                    return ParseStatus::INVALID;
+                }
+                const size_t slen = data[pos++];
+                if (slen == 0 || slen > 64 || pos + slen > data.size()) {
+                    err = "invalid allowed buyer script length";
+                    return ParseStatus::INVALID;
+                }
+                CScript s(data.begin() + pos, data.begin() + pos + slen);
+                if (s.IsUnspendable() || !seen_buyers.insert(s).second) {
+                    err = "unspendable or duplicate allowed buyer script";
+                    return ParseStatus::INVALID;
+                }
+                pos += slen;
+                out.allowed_buyers.push_back(std::move(s));
+            }
+            if (pos != data.size()) {
+                err = "trailing bytes in market list payload";
+                return ParseStatus::INVALID;
+            }
+            return ParseStatus::OK;
+        }
+        case AssetOpCode::MARKET_CANCEL:
+        case AssetOpCode::MARKET_BUY: {
+            if (!ReadUint256(data, pos, out.nft_id) || out.nft_id.IsNull() || pos != data.size()) {
+                err = "invalid market nft_id payload";
+                return ParseStatus::INVALID;
+            }
+            return ParseStatus::OK;
+        }
+        case AssetOpCode::ASSET_TRADE: {
+            if (pos + 1 > data.size()) {
+                err = "truncated asset trade payload";
+                return ParseStatus::INVALID;
+            }
+            const size_t cnt = data[pos++];
+            if (cnt == 0 || cnt > TRADE_MAX_NFTS) {
+                err = "invalid nft count in asset trade";
+                return ParseStatus::INVALID;
+            }
+            out.trade_nft_ids.reserve(cnt);
+            std::set<uint256> seen;
+            for (size_t i = 0; i < cnt; ++i) {
+                uint256 id;
+                if (!ReadUint256(data, pos, id) || id.IsNull() || !seen.insert(id).second) {
+                    err = "invalid or duplicate nft_id in asset trade";
+                    return ParseStatus::INVALID;
+                }
+                out.trade_nft_ids.push_back(id);
+            }
+            if (pos != data.size()) {
+                err = "trailing bytes in asset trade payload";
                 return ParseStatus::INVALID;
             }
             return ParseStatus::OK;

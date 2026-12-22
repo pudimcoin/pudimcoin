@@ -169,6 +169,10 @@ std::string WalletTxRecord::GetType() const
         case NftTransfer: return "NftTransfer";
         case NftBurn: return "NftBurn";
         case NftUpdateUri: return "NftUpdateUri";
+        case MarketList: return "MarketList";
+        case MarketCancel: return "MarketCancel";
+        case MarketBuy: return "MarketBuy";
+        case AssetTrade: return "AssetTrade";
     }
 
     assert(false);

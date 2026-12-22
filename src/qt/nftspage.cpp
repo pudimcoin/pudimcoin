@@ -20,20 +20,24 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QImageReader>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QMovie>
 #include <QPixmap>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
@@ -343,15 +347,20 @@ NftsPage::NftsPage(const PlatformStyle* _platformStyle, QWidget* parent)
     detailLayout->addStretch();
 
     QHBoxLayout* actionRow1 = new QHBoxLayout();
-    transferNftBtn = new QPushButton(tr("Enviar / Dar NFT"), detailFrame);
-    updateUriBtn = new QPushButton(tr("Trocar link"), detailFrame);
+    transferNftBtn = new QPushButton(tr("Enviar / Dar"), detailFrame);
+    sellNftBtn = new QPushButton(tr("Vender"), detailFrame);
+    cancelListingBtn = new QPushButton(tr("Cancelar venda"), detailFrame);
+    cancelListingBtn->setVisible(false);
     actionRow1->addWidget(transferNftBtn);
-    actionRow1->addWidget(updateUriBtn);
+    actionRow1->addWidget(sellNftBtn);
+    actionRow1->addWidget(cancelListingBtn);
     detailLayout->addLayout(actionRow1);
 
     QHBoxLayout* actionRow2 = new QHBoxLayout();
+    updateUriBtn = new QPushButton(tr("Trocar link"), detailFrame);
     copyNftIdBtn = new QPushButton(tr("Copiar ID"), detailFrame);
-    burnNftBtn = new QPushButton(tr("Queimar NFT"), detailFrame);
+    burnNftBtn = new QPushButton(tr("Queimar"), detailFrame);
+    actionRow2->addWidget(updateUriBtn);
     actionRow2->addWidget(copyNftIdBtn);
     actionRow2->addWidget(burnNftBtn);
     detailLayout->addLayout(actionRow2);
@@ -361,6 +370,82 @@ NftsPage::NftsPage(const PlatformStyle* _platformStyle, QWidget* parent)
     splitter->setStretchFactor(1, 2);
     nftsTabLayout->addWidget(splitter);
     tabs->addTab(nftsTab, tr("Meus NFTs"));
+
+    // Aba 2: Trocas (estilo Steam)
+    QWidget* tradeTab = new QWidget(this);
+    QHBoxLayout* tradeLayout = new QHBoxLayout(tradeTab);
+    tradeLayout->setContentsMargins(8, 8, 8, 8);
+    tradeLayout->setSpacing(10);
+
+    QGroupBox* createTradeBox = new QGroupBox(tr("Propor Troca (estilo Steam)"), tradeTab);
+    QVBoxLayout* ctLayout = new QVBoxLayout(createTradeBox);
+
+    QHBoxLayout* cpRow = new QHBoxLayout();
+    tradeCounterpartyEdit = new QLineEdit(createTradeBox);
+    tradeCounterpartyEdit->setPlaceholderText(tr("@handle ou endereço do outro usuário"));
+    QPushButton* loadCpBtn = new QPushButton(tr("Carregar NFTs"), createTradeBox);
+    cpRow->addWidget(tradeCounterpartyEdit);
+    cpRow->addWidget(loadCpBtn);
+    ctLayout->addLayout(cpRow);
+
+    QHBoxLayout* listsRow = new QHBoxLayout();
+    QVBoxLayout* myCol = new QVBoxLayout();
+    myCol->addWidget(new QLabel(tr("Eu ofereço (Meus NFTs):"), createTradeBox));
+    tradeMyNftsList = new QListWidget(createTradeBox);
+    myCol->addWidget(tradeMyNftsList);
+    listsRow->addLayout(myCol);
+
+    QVBoxLayout* theirCol = new QVBoxLayout();
+    theirCol->addWidget(new QLabel(tr("Eu quero (NFTs dele):"), createTradeBox));
+    tradeTheirNftsList = new QListWidget(createTradeBox);
+    theirCol->addWidget(tradeTheirNftsList);
+    listsRow->addLayout(theirCol);
+    ctLayout->addLayout(listsRow);
+
+    QHBoxLayout* pudimRow = new QHBoxLayout();
+    pudimRow->addWidget(new QLabel(tr("PUDIM extra que eu pago:"), createTradeBox));
+    tradeMyPudimSpin = new QDoubleSpinBox(createTradeBox);
+    tradeMyPudimSpin->setRange(0.0, 100000000.0);
+    tradeMyPudimSpin->setDecimals(4);
+    tradeMyPudimSpin->setValue(0.0);
+    pudimRow->addWidget(tradeMyPudimSpin);
+    QPushButton* createOfferBtn = new QPushButton(tr("Gerar Código de Troca"), createTradeBox);
+    pudimRow->addWidget(createOfferBtn);
+    ctLayout->addLayout(pudimRow);
+
+    tradeOutCodeEdit = new QPlainTextEdit(createTradeBox);
+    tradeOutCodeEdit->setReadOnly(true);
+    tradeOutCodeEdit->setMaximumHeight(65);
+    tradeOutCodeEdit->setPlaceholderText(tr("O código da proposta aparecerá aqui para enviar ao outro usuário."));
+    ctLayout->addWidget(tradeOutCodeEdit);
+
+    QPushButton* copyTradeCodeBtn = new QPushButton(tr("Copiar Código de Troca"), createTradeBox);
+    ctLayout->addWidget(copyTradeCodeBtn);
+    tradeLayout->addWidget(createTradeBox, 3);
+
+    QGroupBox* acceptTradeBox = new QGroupBox(tr("Aceitar Proposta Recebida"), tradeTab);
+    QVBoxLayout* atLayout = new QVBoxLayout(acceptTradeBox);
+    atLayout->addWidget(new QLabel(tr("Cole aqui o código de troca recebido:"), acceptTradeBox));
+    tradeInCodeEdit = new QPlainTextEdit(acceptTradeBox);
+    tradeInCodeEdit->setMaximumHeight(90);
+    tradeInCodeEdit->setPlaceholderText(tr("Cole o código Base64 da troca..."));
+    atLayout->addWidget(tradeInCodeEdit);
+
+    QPushButton* inspectOfferBtn = new QPushButton(tr("Verificar Proposta"), acceptTradeBox);
+    atLayout->addWidget(inspectOfferBtn);
+
+    tradeInspectLabel = new QLabel(tr("Clique em \"Verificar Proposta\" para conferir exatamente o que você envia e recebe."), acceptTradeBox);
+    tradeInspectLabel->setTextFormat(Qt::PlainText);
+    tradeInspectLabel->setWordWrap(true);
+    tradeInspectLabel->setStyleSheet("QLabel { background-color: #f4f6f9; border: 1px solid #d5dce4; border-radius: 4px; padding: 8px; }");
+    atLayout->addWidget(tradeInspectLabel, 1);
+
+    tradeAcceptBtn = new QPushButton(tr("Aceitar e Concluir Troca"), acceptTradeBox);
+    tradeAcceptBtn->setEnabled(false);
+    atLayout->addWidget(tradeAcceptBtn);
+    tradeLayout->addWidget(acceptTradeBox, 2);
+
+    tabs->addTab(tradeTab, tr("Trocas"));
 
     // Aba 2: Minhas Coleções
     QWidget* colsTab = new QWidget(this);
@@ -396,6 +481,8 @@ NftsPage::NftsPage(const PlatformStyle* _platformStyle, QWidget* parent)
     connect(nftTable, &QTableWidget::itemSelectionChanged, this, &NftsPage::onNftSelectionChanged);
     connect(collectionTable, &QTableWidget::itemSelectionChanged, this, &NftsPage::onCollectionSelectionChanged);
     connect(transferNftBtn, &QPushButton::clicked, this, &NftsPage::onTransferNftClicked);
+    connect(sellNftBtn, &QPushButton::clicked, this, &NftsPage::onSellNftClicked);
+    connect(cancelListingBtn, &QPushButton::clicked, this, &NftsPage::onCancelListingClicked);
     connect(updateUriBtn, &QPushButton::clicked, this, &NftsPage::onUpdateUriClicked);
     connect(burnNftBtn, &QPushButton::clicked, this, &NftsPage::onBurnNftClicked);
     connect(copyNftIdBtn, &QPushButton::clicked, this, &NftsPage::onCopyNftIdClicked);
@@ -404,6 +491,18 @@ NftsPage::NftsPage(const PlatformStyle* _platformStyle, QWidget* parent)
     connect(playAudioBtn, &QPushButton::clicked, this, &NftsPage::onPlayAudioClicked);
     connect(forceDownloadBtn, &QPushButton::clicked, this, &NftsPage::onForceDownloadClicked);
     connect(openLinkBtn, &QPushButton::clicked, this, &NftsPage::onOpenLinkClicked);
+    connect(loadCpBtn, &QPushButton::clicked, this, &NftsPage::onLoadCounterpartyNftsClicked);
+    connect(createOfferBtn, &QPushButton::clicked, this, &NftsPage::onCreateTradeOfferClicked);
+    connect(copyTradeCodeBtn, &QPushButton::clicked, this, [this]() {
+        if (!tradeOutCodeEdit->toPlainText().isEmpty()) {
+            QApplication::clipboard()->setText(tradeOutCodeEdit->toPlainText());
+        }
+    });
+    connect(inspectOfferBtn, &QPushButton::clicked, this, &NftsPage::onInspectTradeOfferClicked);
+    connect(tradeAcceptBtn, &QPushButton::clicked, this, &NftsPage::onAcceptTradeOfferClicked);
+    connect(tradeInCodeEdit, &QPlainTextEdit::textChanged, this, [this]() {
+        tradeAcceptBtn->setEnabled(false);
+    });
 
     updateNftDetailPanel();
     onCollectionSelectionChanged();
@@ -577,6 +676,8 @@ void NftsPage::refreshAll()
                 item.owner_handle = QString::fromStdString(find_value(obj, "owner_handle").get_str());
                 item.creator_address = QString::fromStdString(find_value(obj, "creator_address").get_str());
                 item.creator_handle = QString::fromStdString(find_value(obj, "creator_handle").get_str());
+                item.listed = find_value(obj, "listed").get_bool();
+                item.listing_price = find_value(obj, "listing_price").get_real();
                 item.minted_height = find_value(obj, "minted_height").get_int();
                 item.pending = find_value(obj, "pending").get_bool();
                 item.pending_action = QString::fromStdString(find_value(obj, "pending_action").get_str());
@@ -604,6 +705,12 @@ void NftsPage::refreshAll()
             statusStr = tr("Enviando...");
         } else if (n.pending_action == "update_uri") {
             statusStr = tr("Atualizando link...");
+        } else if (n.pending_action == "list") {
+            statusStr = tr("Anunciando...");
+        } else if (n.pending_action == "cancel_list") {
+            statusStr = tr("Cancelando venda...");
+        } else if (n.listed) {
+            statusStr = tr("À venda (%1 PUDIM)").arg(QString::number(n.listing_price, 'f', 2));
         }
         QTableWidgetItem* statusItem = new QTableWidgetItem(statusStr);
 
@@ -631,6 +738,17 @@ void NftsPage::refreshAll()
         nftTable->selectRow(restoreRow);
     } else if (!m_nfts.empty() && nftTable->currentRow() < 0) {
         nftTable->selectRow(0);
+    }
+
+    // Atualizar lista "Eu ofereço" na aba Trocas (somente NFTs confirmados e não listados)
+    tradeMyNftsList->clear();
+    for (const auto& n : m_nfts) {
+        if (n.pending || !n.pending_action.isEmpty() || n.listed) continue;
+        QListWidgetItem* li = new QListWidgetItem(n.name + (n.collection_name.isEmpty() ? "" : " [" + n.collection_name + "]"));
+        li->setFlags(li->flags() | Qt::ItemIsUserCheckable);
+        li->setCheckState(Qt::Unchecked);
+        li->setData(Qt::UserRole, n.nft_id);
+        tradeMyNftsList->addItem(li);
     }
 
     updateNftDetailPanel();
@@ -811,6 +929,8 @@ void NftsPage::updateNftDetailPanel()
         detailUriLabel->clear();
         detailIdLabel->clear();
         transferNftBtn->setEnabled(false);
+        sellNftBtn->setEnabled(false);
+        cancelListingBtn->setVisible(false);
         updateUriBtn->setEnabled(false);
         burnNftBtn->setEnabled(false);
         copyNftIdBtn->setEnabled(false);
@@ -844,6 +964,15 @@ void NftsPage::updateNftDetailPanel()
     } else if (n.pending_action == "update_uri") {
         detailStatusLabel->setText(tr("Status: Atualização de link pendente"));
         detailStatusLabel->setStyleSheet("QLabel { color: #777; }");
+    } else if (n.pending_action == "list") {
+        detailStatusLabel->setText(tr("Status: Anúncio no Marketplace pendente"));
+        detailStatusLabel->setStyleSheet("QLabel { color: #777; }");
+    } else if (n.pending_action == "cancel_list") {
+        detailStatusLabel->setText(tr("Status: Cancelamento de venda pendente"));
+        detailStatusLabel->setStyleSheet("QLabel { color: #777; }");
+    } else if (n.listed) {
+        detailStatusLabel->setText(tr("À venda no Marketplace por %1 PUDIM").arg(QString::number(n.listing_price, 'f', 4)));
+        detailStatusLabel->setStyleSheet("QLabel { color: #b7791f; font-weight: bold; }");
     } else {
         detailStatusLabel->setText(tr("Confirmado no bloco #%1").arg(n.minted_height));
         detailStatusLabel->setStyleSheet("QLabel { color: #2b6cb0; }");
@@ -856,9 +985,13 @@ void NftsPage::updateNftDetailPanel()
     }
 
     const bool actionable = !n.pending && n.pending_action.isEmpty();
-    transferNftBtn->setEnabled(actionable);
-    updateUriBtn->setEnabled(actionable);
-    burnNftBtn->setEnabled(actionable);
+    transferNftBtn->setEnabled(actionable && !n.listed);
+    sellNftBtn->setVisible(!n.listed);
+    sellNftBtn->setEnabled(actionable && !n.listed);
+    cancelListingBtn->setVisible(n.listed);
+    cancelListingBtn->setEnabled(actionable && n.listed);
+    updateUriBtn->setEnabled(actionable && !n.listed);
+    burnNftBtn->setEnabled(actionable && !n.listed);
     copyNftIdBtn->setEnabled(true);
 }
 
@@ -1480,4 +1613,246 @@ void NftsPage::onMintInSelectedCollectionClicked()
     int row = collectionTable->currentRow();
     if (row < 0 || row >= static_cast<int>(m_collections.size())) return;
     onMintNftClicked(m_collections[row].collection_id);
+}
+
+void NftsPage::onSellNftClicked()
+{
+    int row = nftTable->currentRow();
+    if (row < 0 || row >= static_cast<int>(m_nfts.size()) || !walletModel) return;
+    const auto& n = m_nfts[row];
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Vender NFT no Marketplace"));
+    dlg.setMinimumWidth(420);
+
+    QVBoxLayout* layout = new QVBoxLayout(&dlg);
+    QFormLayout* form = new QFormLayout();
+
+    QDoubleSpinBox* priceSpin = new QDoubleSpinBox(&dlg);
+    priceSpin->setRange(0.0001, 100000000.0);
+    priceSpin->setDecimals(4);
+    priceSpin->setValue(10.0);
+    priceSpin->setSuffix(" PUDIM");
+
+    QCheckBox* privateCheck = new QCheckBox(tr("Venda privada (restringir compradores)"), &dlg);
+    QLineEdit* buyersEdit = new QLineEdit(&dlg);
+    buyersEdit->setPlaceholderText(tr("Até 5 @handles ou endereços separados por vírgula"));
+    buyersEdit->setEnabled(false);
+    connect(privateCheck, &QCheckBox::toggled, buyersEdit, &QLineEdit::setEnabled);
+
+    form->addRow(tr("NFT:"), new QLabel(n.name, &dlg));
+    form->addRow(tr("Preço:"), priceSpin);
+    form->addRow(QString(), privateCheck);
+    form->addRow(tr("Compradores:"), buyersEdit);
+    layout->addLayout(form);
+
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Anunciar"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancelar"));
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    UniValue buyersArr(UniValue::VARR);
+    if (privateCheck->isChecked()) {
+        for (const QString& part : buyersEdit->text().split(',', QString::SkipEmptyParts)) {
+            QString t = part.trimmed();
+            if (!t.isEmpty()) buyersArr.push_back(t.toStdString());
+        }
+        if (buyersArr.empty()) {
+            QMessageBox::warning(this, tr("Compradores obrigatórios"), tr("Informe pelo menos 1 @handle ou endereço para venda privada."));
+            return;
+        }
+    }
+
+    WalletModel::UnlockContext ctx(walletModel->requestUnlock());
+    if (!ctx.isValid()) return;
+
+    const std::string cmd = "listnftforsale " + QuoteRpcArg(n.nft_id) + " " +
+                            QString::number(priceSpin->value(), 'f', 8).toStdString() + " '" +
+                            buyersArr.write() + "'";
+    QString outJson, outErr;
+    if (!executeWalletRpc(cmd, outJson, outErr)) {
+        QMessageBox::critical(this, tr("Erro ao anunciar NFT"), outErr);
+        return;
+    }
+    QMessageBox::information(this, tr("NFT anunciado"), tr("O NFT \"%1\" foi colocado à venda no Marketplace!").arg(n.name));
+    refreshAll();
+}
+
+void NftsPage::onCancelListingClicked()
+{
+    int row = nftTable->currentRow();
+    if (row < 0 || row >= static_cast<int>(m_nfts.size()) || !walletModel) return;
+    const auto& n = m_nfts[row];
+
+    WalletModel::UnlockContext ctx(walletModel->requestUnlock());
+    if (!ctx.isValid()) return;
+
+    const std::string cmd = "cancellisting " + QuoteRpcArg(n.nft_id);
+    QString outJson, outErr;
+    if (!executeWalletRpc(cmd, outJson, outErr)) {
+        QMessageBox::critical(this, tr("Erro ao cancelar anúncio"), outErr);
+        return;
+    }
+    QMessageBox::information(this, tr("Anúncio cancelado"), tr("O anúncio do NFT \"%1\" foi cancelado!").arg(n.name));
+    refreshAll();
+}
+
+void NftsPage::onLoadCounterpartyNftsClicked()
+{
+    const QString cp = tradeCounterpartyEdit->text().trimmed();
+    if (cp.isEmpty() || !walletModel) return;
+
+    QString targetAddr = cp;
+    if (cp.startsWith('@')) {
+        QString hJson, hErr;
+        if (!executeWalletRpc("gethandle " + QuoteRpcArg(cp), hJson, hErr)) {
+            QMessageBox::warning(this, tr("Handle não encontrado"), hErr);
+            return;
+        }
+        UniValue hobj;
+        if (hobj.read(hJson.toStdString())) {
+            targetAddr = QString::fromStdString(find_value(hobj, "address").get_str());
+        }
+    }
+
+    QString nftsJson, nftsErr;
+    tradeTheirNftsList->clear();
+    if (!executeWalletRpc("listnfts 500 0", nftsJson, nftsErr)) {
+        QMessageBox::warning(this, tr("Erro"), nftsErr);
+        return;
+    }
+    UniValue arr;
+    if (arr.read(nftsJson.toStdString()) && arr.isArray()) {
+        for (size_t i = 0; i < arr.size(); ++i) {
+            const UniValue& obj = arr[i];
+            QString owner = QString::fromStdString(find_value(obj, "owner_address").get_str());
+            if (owner != targetAddr) continue;
+            if (find_value(obj, "listed").get_bool()) continue;
+            QString id = QString::fromStdString(find_value(obj, "nft_id").get_str());
+            QString name = QString::fromStdString(find_value(obj, "name").get_str());
+            QListWidgetItem* li = new QListWidgetItem(name);
+            li->setFlags(li->flags() | Qt::ItemIsUserCheckable);
+            li->setCheckState(Qt::Unchecked);
+            li->setData(Qt::UserRole, id);
+            tradeTheirNftsList->addItem(li);
+        }
+    }
+    if (tradeTheirNftsList->count() == 0) {
+        QMessageBox::information(this, tr("Nenhum NFT disponível"),
+            tr("Nenhum NFT disponível para troca encontrado para %1 (NFTs anunciados no Marketplace não podem entrar em trocas).").arg(cp));
+    }
+}
+
+void NftsPage::onCreateTradeOfferClicked()
+{
+    if (!walletModel) return;
+    const QString cp = tradeCounterpartyEdit->text().trimmed();
+    if (cp.isEmpty()) {
+        QMessageBox::warning(this, tr("Destinatário obrigatório"), tr("Informe o @handle ou endereço de quem vai trocar com você."));
+        return;
+    }
+
+    UniValue myArr(UniValue::VARR);
+    for (int i = 0; i < tradeMyNftsList->count(); ++i) {
+        if (tradeMyNftsList->item(i)->checkState() == Qt::Checked) {
+            myArr.push_back(tradeMyNftsList->item(i)->data(Qt::UserRole).toString().toStdString());
+        }
+    }
+    UniValue theirArr(UniValue::VARR);
+    for (int i = 0; i < tradeTheirNftsList->count(); ++i) {
+        if (tradeTheirNftsList->item(i)->checkState() == Qt::Checked) {
+            theirArr.push_back(tradeTheirNftsList->item(i)->data(Qt::UserRole).toString().toStdString());
+        }
+    }
+    if (myArr.empty() && theirArr.empty()) {
+        QMessageBox::warning(this, tr("Selecione NFTs"), tr("Marque pelo menos 1 NFT para propor a troca."));
+        return;
+    }
+
+    WalletModel::UnlockContext ctx(walletModel->requestUnlock());
+    if (!ctx.isValid()) return;
+
+    const std::string cmd = "createtradeoffer '" + myArr.write() + "' '" + theirArr.write() + "' " +
+                            QuoteRpcArg(cp) + " " + QString::number(tradeMyPudimSpin->value(), 'f', 8).toStdString();
+    QString outJson, outErr;
+    if (!executeWalletRpc(cmd, outJson, outErr)) {
+        QMessageBox::critical(this, tr("Erro ao gerar troca"), outErr);
+        return;
+    }
+    UniValue res;
+    if (res.read(outJson.toStdString())) {
+        tradeOutCodeEdit->setPlainText(QString::fromStdString(find_value(res, "offer_code").get_str()));
+        QMessageBox::information(this, tr("Proposta gerada"),
+            tr("Código de troca gerado e assinado por você! Envie esse código para %1 aceitar na aba Trocas.").arg(cp));
+    }
+}
+
+void NftsPage::onInspectTradeOfferClicked()
+{
+    const QString code = tradeInCodeEdit->toPlainText().trimmed();
+    if (code.isEmpty() || !walletModel) return;
+
+    QString outJson, outErr;
+    if (!executeWalletRpc("inspecttradeoffer " + QuoteRpcArg(code), outJson, outErr)) {
+        tradeInspectLabel->setText(tr("Proposta inválida: %1").arg(outErr));
+        tradeAcceptBtn->setEnabled(false);
+        return;
+    }
+    UniValue obj;
+    if (!obj.read(outJson.toStdString())) return;
+
+    const bool valid = find_value(obj, "valid").get_bool();
+    QStringList recvList, giveList;
+    const UniValue& rn = find_value(obj, "you_receive_nfts");
+    if (rn.isArray()) {
+        for (size_t i = 0; i < rn.size(); ++i) recvList << QString::fromStdString(find_value(rn[i], "name").get_str());
+    }
+    const UniValue& gn = find_value(obj, "you_give_nfts");
+    if (gn.isArray()) {
+        for (size_t i = 0; i < gn.size(); ++i) giveList << QString::fromStdString(find_value(gn[i], "name").get_str());
+    }
+    const double recvPudim = find_value(obj, "you_receive_pudim").get_real();
+
+    QString summary = tr("VOCÊ RECEBE:\n");
+    summary += recvList.isEmpty() ? tr("  (nenhum NFT)\n") : ("  • " + recvList.join("\n  • ") + "\n");
+    if (recvPudim > 0.0) {
+        summary += tr("  • +%1 PUDIM\n").arg(QString::number(recvPudim, 'f', 4));
+    }
+    summary += tr("\nVOCÊ ENTREGA:\n");
+    summary += giveList.isEmpty() ? tr("  (nenhum NFT)\n") : ("  • " + giveList.join("\n  • ") + "\n");
+    if (!valid) {
+        summary += tr("\n⚠ Atenção: um ou mais NFTs desta proposta já foram movidos ou listados.");
+    }
+
+    tradeInspectLabel->setText(summary);
+    tradeAcceptBtn->setEnabled(valid);
+}
+
+void NftsPage::onAcceptTradeOfferClicked()
+{
+    const QString code = tradeInCodeEdit->toPlainText().trimmed();
+    if (code.isEmpty() || !walletModel) return;
+
+    auto reply = QMessageBox::question(this, tr("Confirmar Troca Atômica"),
+        tr("Deseja assinar e concluir esta troca agora?\n\nTodos os NFTs e valores serão trocados simultaneamente na mesma transação."),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (reply != QMessageBox::Yes) return;
+
+    WalletModel::UnlockContext ctx(walletModel->requestUnlock());
+    if (!ctx.isValid()) return;
+
+    QString outJson, outErr;
+    if (!executeWalletRpc("accepttradeoffer " + QuoteRpcArg(code), outJson, outErr)) {
+        QMessageBox::critical(this, tr("Erro ao concluir troca"), outErr);
+        return;
+    }
+    tradeInCodeEdit->clear();
+    tradeInspectLabel->setText(tr("Troca concluída e transmitida para a rede!"));
+    tradeAcceptBtn->setEnabled(false);
+    QMessageBox::information(this, tr("Troca concluída"), tr("A troca atômica foi assinada e enviada para a rede!"));
+    refreshAll();
 }

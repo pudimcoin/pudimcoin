@@ -104,18 +104,28 @@ void TxList::List(std::vector<WalletTxRecord>& tx_records, const CWalletTx& wtx,
                     break;
                 case assets::AssetOpCode::NFT_TRANSFER:
                 case assets::AssetOpCode::NFT_BURN:
-                case assets::AssetOpCode::NFT_UPDATE_URI: {
-                    tx_record.type = (payload.opcode == assets::AssetOpCode::NFT_TRANSFER)
-                                         ? WalletTxRecord::Type::NftTransfer
-                                         : (payload.opcode == assets::AssetOpCode::NFT_BURN)
-                                               ? WalletTxRecord::Type::NftBurn
-                                               : WalletTxRecord::Type::NftUpdateUri;
+                case assets::AssetOpCode::NFT_UPDATE_URI:
+                case assets::AssetOpCode::MARKET_LIST:
+                case assets::AssetOpCode::MARKET_CANCEL:
+                case assets::AssetOpCode::MARKET_BUY: {
+                    if (payload.opcode == assets::AssetOpCode::NFT_TRANSFER) tx_record.type = WalletTxRecord::Type::NftTransfer;
+                    else if (payload.opcode == assets::AssetOpCode::NFT_BURN) tx_record.type = WalletTxRecord::Type::NftBurn;
+                    else if (payload.opcode == assets::AssetOpCode::NFT_UPDATE_URI) tx_record.type = WalletTxRecord::Type::NftUpdateUri;
+                    else if (payload.opcode == assets::AssetOpCode::MARKET_LIST) tx_record.type = WalletTxRecord::Type::MarketList;
+                    else if (payload.opcode == assets::AssetOpCode::MARKET_CANCEL) tx_record.type = WalletTxRecord::Type::MarketCancel;
+                    else tx_record.type = WalletTxRecord::Type::MarketBuy;
+
                     assets::NftRecord nft;
                     if (assets::g_assetdb && assets::g_assetdb->GetNft(payload.nft_id, nft)) {
                         tx_record.address = nft.name;
                     } else {
                         tx_record.address = payload.nft_id.GetHex().substr(0, 16) + "...";
                     }
+                    break;
+                }
+                case assets::AssetOpCode::ASSET_TRADE: {
+                    tx_record.type = WalletTxRecord::Type::AssetTrade;
+                    tx_record.address = strprintf("%u NFT(s)", static_cast<unsigned>(payload.trade_nft_ids.size()));
                     break;
                 }
                 default:

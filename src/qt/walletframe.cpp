@@ -182,6 +182,13 @@ void WalletFrame::gotoNftsPage()
         i.value()->gotoNftsPage();
 }
 
+void WalletFrame::gotoMarketplacePage()
+{
+    QMap<WalletModel*, WalletView*>::const_iterator i;
+    for (i = mapWalletViews.constBegin(); i != mapWalletViews.constEnd(); ++i)
+        i.value()->gotoMarketplacePage();
+}
+
 void WalletFrame::gotoReceiveCoinsPage()
 {
     QMap<WalletModel*, WalletView*>::const_iterator i;

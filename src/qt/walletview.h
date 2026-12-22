@@ -10,6 +10,7 @@
 #include <QStackedWidget>
 
 class ClientModel;
+class MarketplacePage;
 class NftsPage;
 class OverviewPage;
 class PlatformStyle;
@@ -61,6 +62,7 @@ private:
     OverviewPage *overviewPage;
     QWidget *transactionsPage;
     NftsPage *nftsPage;
+    MarketplacePage *marketplacePage;
     ReceiveCoinsDialog *receiveCoinsPage;
     SendCoinsDialog *sendCoinsPage;
     AddressBookPage *usedSendingAddressesPage;
@@ -77,6 +79,7 @@ public Q_SLOTS:
     /** Switch to history (transactions) page */
     void gotoHistoryPage();
     void gotoNftsPage();
+    void gotoMarketplacePage();
     /** Switch to receive coins page */
     void gotoReceiveCoinsPage();
     /** Switch to send coins page */
