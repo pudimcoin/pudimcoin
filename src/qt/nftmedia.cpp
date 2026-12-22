@@ -4,6 +4,7 @@
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
+#include <QObject>
 #include <QUrl>
 
 #ifdef _WIN32
@@ -100,7 +101,7 @@ static bool WinHttpDownload(const QString& urlStr,
     comps.dwUrlPathLength = 2047;
 
     if (!WinHttpCrackUrl(wurl.c_str(), static_cast<DWORD>(wurl.size()), 0, &comps)) {
-        outError = QString::fromUtf8("URL inválida.");
+        outError = QObject::tr("URL inválida.");
         return false;
     }
 
@@ -114,7 +115,7 @@ static bool WinHttpDownload(const QString& urlStr,
     HINTERNET hConnect = WinHttpConnect(hSession, comps.lpszHostName, comps.nPort, 0);
     if (!hConnect) {
         WinHttpCloseHandle(hSession);
-        outError = QString::fromUtf8("Não foi possível conectar ao servidor.");
+        outError = QObject::tr("Não foi possível conectar ao servidor.");
         return false;
     }
 
@@ -123,7 +124,7 @@ static bool WinHttpDownload(const QString& urlStr,
     if (!hRequest) {
         WinHttpCloseHandle(hConnect);
         WinHttpCloseHandle(hSession);
-        outError = QString::fromUtf8("Falha ao criar requisição HTTP.");
+        outError = QObject::tr("Falha ao criar requisição HTTP.");
         return false;
     }
 
@@ -185,7 +186,7 @@ static bool WinHttpDownload(const QString& urlStr,
             }
         }
     } else {
-        outError = QString::fromUtf8("Não foi possível baixar o arquivo do link (offline ou bloqueado).");
+        outError = QObject::tr("Não foi possível baixar o arquivo do link (offline ou bloqueado).");
     }
 
     WinHttpCloseHandle(hRequest);
@@ -198,12 +199,12 @@ static bool WinHttpUploadCatbox(const QString& filePath, QString& outUrl, QStrin
 {
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
-        outError = QString::fromUtf8("Não foi possível abrir o arquivo selecionado.");
+        outError = QObject::tr("Não foi possível abrir o arquivo selecionado.");
         return false;
     }
     const qint64 maxUpload = 200LL * 1024 * 1024;
     if (file.size() <= 0 || file.size() > maxUpload) {
-        outError = QString::fromUtf8("Tamanho de arquivo inválido (limite do Catbox: até 200 MB).");
+        outError = QObject::tr("Tamanho de arquivo inválido (limite do Catbox: até 200 MB).");
         return false;
     }
     QByteArray fileBytes = file.readAll();
@@ -236,7 +237,7 @@ static bool WinHttpUploadCatbox(const QString& filePath, QString& outUrl, QStrin
     HINTERNET hConnect = WinHttpConnect(hSession, L"catbox.moe", INTERNET_DEFAULT_HTTPS_PORT, 0);
     if (!hConnect) {
         WinHttpCloseHandle(hSession);
-        outError = QString::fromUtf8("Não foi possível conectar ao Catbox.");
+        outError = QObject::tr("Não foi possível conectar ao Catbox.");
         return false;
     }
 
@@ -244,7 +245,7 @@ static bool WinHttpUploadCatbox(const QString& filePath, QString& outUrl, QStrin
     if (!hRequest) {
         WinHttpCloseHandle(hConnect);
         WinHttpCloseHandle(hSession);
-        outError = QString::fromUtf8("Falha ao criar requisição de upload.");
+        outError = QObject::tr("Falha ao criar requisição de upload.");
         return false;
     }
 
@@ -297,7 +298,7 @@ bool DownloadUrl(const QString& uri,
     if (outContentLength) *outContentLength = -1;
     const QString url = ResolveHttpUrl(uri);
     if (url.isEmpty()) {
-        outError = QString::fromUtf8("O link deve começar com https://, http:// ou ipfs://");
+        outError = QObject::tr("O link deve começar com https://, http:// ou ipfs://");
         return false;
     }
 #ifdef _WIN32
@@ -342,7 +343,7 @@ bool UploadToCatbox(const QString& filePath, QString& outUrl, QString& outError)
     }
     const QString resp = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
     if (!resp.startsWith("https://", Qt::CaseInsensitive) && !resp.startsWith("http://", Qt::CaseInsensitive)) {
-        outError = QString::fromUtf8("Resposta inválida do Catbox: ") + resp.left(120);
+        outError = QObject::tr("Resposta inválida do Catbox: ") + resp.left(120);
         return false;
     }
     outUrl = resp;
@@ -398,7 +399,7 @@ bool PlayAudioFile(const QString& localPath, QString& outError)
 {
 #ifdef _WIN32
     if (localPath.contains('"') || localPath.contains('\r') || localPath.contains('\n')) {
-        outError = QString::fromUtf8("Caminho de áudio inválido.");
+        outError = QObject::tr("Caminho de áudio inválido.");
         return false;
     }
     StopAudio();
@@ -407,20 +408,20 @@ bool PlayAudioFile(const QString& localPath, QString& outError)
     std::wstring openCmd = L"open \"" + nativePath.toStdWString() + L"\" alias pudim_nft_audio";
     MCIERROR err = mciSendStringW(openCmd.c_str(), nullptr, 0, nullptr);
     if (err != 0) {
-        outError = QString::fromUtf8("Formato de áudio não suportado pelo player nativo do Windows. Use o botão \"Abrir / Baixar\".");
+        outError = QObject::tr("Formato de áudio não suportado pelo player nativo do Windows. Use o botão \"Abrir / Baixar\".");
         return false;
     }
     mciSendStringW(L"set pudim_nft_audio time format milliseconds", nullptr, 0, nullptr);
     err = mciSendStringW(L"play pudim_nft_audio", nullptr, 0, nullptr);
     if (err != 0) {
         StopAudio();
-        outError = QString::fromUtf8("Não foi possível reproduzir o áudio.");
+        outError = QObject::tr("Não foi possível reproduzir o áudio.");
         return false;
     }
     return true;
 #else
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(localPath))) {
-        outError = QString::fromUtf8("Não foi possível abrir o player de áudio.");
+        outError = QObject::tr("Não foi possível abrir o player de áudio.");
         return false;
     }
     return true;
