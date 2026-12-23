@@ -23,6 +23,7 @@ class QLineEdit;
 class QMenu;
 class QModelIndex;
 class QPushButton;
+class QShowEvent;
 class QTableWidget;
 QT_END_NAMESPACE
 
@@ -51,6 +52,9 @@ public:
 
 public Q_SLOTS:
     void done(int retval) override;
+
+protected:
+    void showEvent(QShowEvent *event) override;
 
 private:
     Ui::AddressBookPage *ui;
@@ -81,6 +85,7 @@ private:
     QString newAddressToSelect;
 
     void setupHandleControls();
+    void selectDefaultAddress();
     void refreshPendingOffers();
     void onOfferSelectionChanged();
     QString selectedAddress() const;

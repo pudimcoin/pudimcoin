@@ -33,6 +33,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSortFilterProxyModel>
 #include <QTableWidget>
 #include <QUrl>
@@ -227,8 +228,40 @@ void AddressBookPage::setModel(AddressTableModel *_model)
     // Select row for newly created address
     connect(_model, &AddressTableModel::rowsInserted, this, &AddressBookPage::selectNewAddress);
 
+    selectDefaultAddress();
     selectionChanged();
     refreshPendingOffers();
+}
+
+void AddressBookPage::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    selectDefaultAddress();
+}
+
+void AddressBookPage::selectDefaultAddress()
+{
+    if (tab != ReceivingTab || !proxyModel || !ui->tableView->selectionModel()) return;
+    if (ui->tableView->selectionModel()->hasSelection()) return;
+
+    const int rows = proxyModel->rowCount();
+    if (rows <= 0) return;
+
+    QString primaryAddr;
+    if (model && model->getWalletModel()) {
+        primaryAddr = model->getWalletModel()->getPrimaryAddress();
+    }
+    int targetRow = 0;
+    if (!primaryAddr.isEmpty()) {
+        for (int r = 0; r < rows; ++r) {
+            const QModelIndex idx = proxyModel->index(r, AddressTableModel::Address);
+            if (idx.data(Qt::EditRole).toString() == primaryAddr) {
+                targetRow = r;
+                break;
+            }
+        }
+    }
+    ui->tableView->selectRow(targetRow);
 }
 
 void AddressBookPage::on_copyAddress_clicked()
@@ -371,8 +404,8 @@ void AddressBookPage::selectionChanged()
         if (m_transfer_nick_action) m_transfer_nick_action->setVisible(false);
         if (m_burn_nick_action) m_burn_nick_action->setVisible(false);
         if (m_nick_register_btn) {
-            m_nick_register_btn->setEnabled(true);
-            m_nick_register_btn->setToolTip(tr("Registrar @handle criando um novo endereço na sua carteira."));
+            m_nick_register_btn->setEnabled(false);
+            m_nick_register_btn->setToolTip(tr("Selecione um endereço sem handle para registrar o @handle."));
         }
     }
 }
@@ -397,7 +430,7 @@ void AddressBookPage::setupHandleControls()
     inputRow->addWidget(m_nick_send_btn);
     nickLayout->addLayout(inputRow);
 
-    m_nick_status_label = new QLabel(tr("Digite um @handle para verificar disponibilidade ou registrar (vincula ao endereço selecionado sem handle, ou cria um novo)."), nickGroup);
+    m_nick_status_label = new QLabel(tr("Digite um @handle para verificar disponibilidade ou registrar (vincula ao endereço selecionado)."), nickGroup);
     m_nick_status_label->setWordWrap(true);
     m_nick_status_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     nickLayout->addWidget(m_nick_status_label);
@@ -699,23 +732,23 @@ void AddressBookPage::onRegisterHandleClicked()
     }
 
     const QString selAddr = selectedAddress();
+    if (selAddr.isEmpty()) {
+        QMessageBox::warning(this, tr("Selecione um endereço"),
+            tr("Selecione um endereço da lista para vincular o @handle."));
+        return;
+    }
     const bool hasConfirmedOnSel = !selectedPrimaryHandle().isEmpty();
-    const bool hasPendingOnSel = !selAddr.isEmpty() && !wm->getPendingHandleForAddress(selAddr).isEmpty();
-    if (!selAddr.isEmpty() && (hasConfirmedOnSel || hasPendingOnSel)) {
+    const bool hasPendingOnSel = !wm->getPendingHandleForAddress(selAddr).isEmpty();
+    if (hasConfirmedOnSel || hasPendingOnSel) {
         QMessageBox::warning(this, tr("Endereço já possui handle"),
             tr("O endereço selecionado já possui um @handle.\n\nSelecione um endereço sem handle ou clique em 'Novo endereço' para criar um novo."));
         return;
     }
 
-    const bool useSelected = !selAddr.isEmpty();
-    const QString targetInfo = useSelected
-        ? tr("\nEndereço vinculado: %1").arg(selAddr)
-        : tr("\nSerá criado um novo endereço na sua carteira para este handle.");
-
     const QString displayNick = QString::fromStdString("@" + normalized);
     auto reply = QMessageBox::question(this, tr("Confirmar registro"),
-        tr("Deseja registrar o handle %1?%2\n\nSerão queimados 50 PUDIM permanentemente (mais taxa de transação da rede).")
-            .arg(displayNick, targetInfo),
+        tr("Deseja registrar o handle %1?\nEndereço vinculado: %2\n\nSerão queimados 50 PUDIM permanentemente (mais taxa de transação da rede).")
+            .arg(displayNick, selAddr),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (reply != QMessageBox::Yes) return;
 
@@ -725,9 +758,7 @@ void AddressBookPage::onRegisterHandleClicked()
     try {
         UniValue params(UniValue::VARR);
         params.push_back(normalized);
-        if (useSelected) {
-            params.push_back(selAddr.toStdString());
-        }
+        params.push_back(selAddr.toStdString());
         UniValue res = wm->node().executeRpc("registerhandle", params, walletRpcUri());
         const QString txid = QString::fromStdString(find_value(res, "txid").get_str());
         const QString addr = QString::fromStdString(find_value(res, "address").get_str());
