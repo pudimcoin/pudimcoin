@@ -73,6 +73,8 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWid
 
     connect(ui->useBech32, &QCheckBox::clicked, this, &ReceiveCoinsDialog::useBech32Clicked);
     connect(ui->useMWEB, &QCheckBox::clicked, this, &ReceiveCoinsDialog::useMWEBClicked);
+    ui->useBech32->setChecked(true);
+    ui->useBech32->setVisible(false);
 
     setupSimpleReceiveCard();
     setAdvancedVisible(false);
@@ -178,7 +180,7 @@ void ReceiveCoinsDialog::setupSimpleReceiveCard()
     actionsRow->addStretch();
     layout->addLayout(actionsRow);
 
-    m_advanced_toggle_btn = new QPushButton(tr("Opções avançadas (criar outros endereços, SegWit, pedidos) ▸"), this);
+    m_advanced_toggle_btn = new QPushButton(tr("Opções avançadas (criar outros endereços, pedidos) ▸"), this);
     m_advanced_toggle_btn->setFlat(true);
     m_advanced_toggle_btn->setCursor(Qt::PointingHandCursor);
     m_advanced_toggle_btn->setStyleSheet("text-align: left; color: #555555; padding: 4px 0;");
@@ -197,7 +199,7 @@ void ReceiveCoinsDialog::setAdvancedVisible(bool visible)
     ui->frame->setVisible(visible);
     m_advanced_toggle_btn->setText(
         visible ? tr("Ocultar opções avançadas ▾")
-                : tr("Opções avançadas (criar outros endereços, SegWit, pedidos) ▸"));
+                : tr("Opções avançadas (criar outros endereços, pedidos) ▸"));
 }
 
 void ReceiveCoinsDialog::refreshSimpleReceiveCard()
@@ -258,11 +260,8 @@ void ReceiveCoinsDialog::setModel(WalletModel *_model)
         // Last 2 columns are set by the columnResizingFixer, when the table geometry is ready.
         columnResizingFixer = new GUIUtil::TableViewLastColumnResizingFixer(tableView, AMOUNT_MINIMUM_COLUMN_WIDTH, DATE_COLUMN_WIDTH, this);
 
-        if (model->wallet().getDefaultAddressType() == OutputType::BECH32) {
-            ui->useBech32->setCheckState(Qt::Checked);
-        } else {
-            ui->useBech32->setCheckState(Qt::Unchecked);
-        }
+        ui->useBech32->setCheckState(Qt::Checked);
+        ui->useBech32->setVisible(false);
 
         // Set the button to be enabled or disabled based on whether the wallet can give out new addresses.
         ui->receiveButton->setEnabled(model->wallet().canGetAddresses());
@@ -316,16 +315,9 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
     QString address;
     QString label = ui->reqLabel->text();
     /* Generate new receiving address */
-    OutputType address_type;
-    if (ui->useBech32->isChecked()) {
-        address_type = OutputType::BECH32;
-    } else if (ui->useMWEB->isChecked()) {
+    OutputType address_type = OutputType::BECH32;
+    if (ui->useMWEB->isChecked()) {
         address_type = OutputType::MWEB;
-    } else {
-        address_type = model->wallet().getDefaultAddressType();
-        if (address_type == OutputType::BECH32) {
-            address_type = OutputType::P2SH_SEGWIT;
-        }
     }
     address = model->getAddressTableModel()->addRow(AddressTableModel::Receive, label, "", address_type);
 
