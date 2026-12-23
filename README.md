@@ -1,85 +1,103 @@
-Litecoin Core integration/staging tree
-=====================================
+# Pudimcoin Core
 
-[![Build Status](https://travis-ci.org/litecoin-project/litecoin.svg?branch=master)](https://travis-ci.org/litecoin-project/litecoin)
+https://pudimcoin.com/
 
-https://litecoin.org
+Pudimcoin Core é o nó completo e a carteira desktop oficial da **Pudimcoin** — uma criptomoeda peer-to-peer baseada no **Litecoin Core v0.21.5.8**, com prova de trabalho **Scrypt** e recursos nativos on-chain de identidade, NFTs, marketplace descentralizado e perfis.
 
-What is Litecoin?
-----------------
+---
 
-Litecoin is an experimental digital currency that enables instant payments to
-anyone, anywhere in the world. Litecoin uses peer-to-peer technology to operate
-with no central authority: managing transactions and issuing money are carried
-out collectively by the network. Litecoin Core is the name of open source
-software which enables the use of this currency.
+## Parâmetros Principais
 
-For more information, as well as an immediately useable, binary version of
-the Litecoin Core software, see [https://litecoin.org](https://litecoin.org).
+| Parâmetro | Mainnet | Testnet | Regtest |
+| --- | --- | --- | --- |
+| Algoritmo PoW | Scrypt (`n=1024, r=1, p=1`) | Scrypt | Scrypt |
+| Tempo alvo por bloco | 2 minutos (`120 s`) | 2 minutos | Instantâneo |
+| Janela de ajuste de dificuldade | 3,5 dias (`2.520` blocos) | 3,5 dias | Sem retarget |
+| Bloco 1 (recompensa inicial) | `1.000.000 PUDIM` | `1.000.000 PUDIM` | `1.000.000 PUDIM` |
+| Recompensa padrão (bloco 2+) | `50 PUDIM` | `50 PUDIM` | `50 PUDIM` |
+| Halving | A cada `105.120` blocos | A cada `105.120` blocos | A cada `150` blocos |
+| Limite máximo (`MAX_MONEY`) | `11.511.900 PUDIM` | `11.511.900 PUDIM` | `11.511.900 PUDIM` |
+| Maturidade da coinbase | `50` blocos | `50` blocos | `50` blocos |
+| `fPowAllowMinDifficultyBlocks` | `false` | `true` | `true` |
+| Prefixo Bech32 | `pudim` | `tpudim` | `rpudim` |
+| Prefixo MWEB | `pudimmweb` | — | — |
+| Porta P2P | `8333` | `18333` | `18444` |
+| Porta RPC | `8332` | `18332` | `18442` |
+| Porta Tor | `8334` | `18334` | `18445` |
 
-License
--------
+---
 
-Litecoin Core is released under the terms of the MIT license. See [COPYING](COPYING) for more
-information or see https://opensource.org/licenses/MIT.
+## Recursos Nativos (`PDM\0` v1)
 
-Development Process
--------------------
+Todos os recursos extras funcionam diretamente no consenso via `OP_RETURN` versionado (`PDM\0`) + Asset UTXOs de `10.000` sats, com indexação local em LevelDB (`CAssetDB`) e rollback completo em reorganizações:
 
-The `master` branch is regularly built (see `doc/build-*.md` for instructions) and tested, but it is not guaranteed to be
-completely stable. [Tags](https://github.com/litecoin-project/litecoin/tags) are created
-regularly from release branches to indicate new official, stable release versions of Litecoin Core.
+- **Handles únicos (`@handle`)**: registro com queima fixa de `50 PUDIM` (`3–30` chars), limite de 1 por endereço, envio direto para `@handle` e transferência em 2 etapas (`HANDLE_TRANSFER` → `ACCEPT` / `REJECT` / `CANCEL`) + `HANDLE_BURN`.
+- **Coleções e NFTs**: criação de coleções (`25 PUDIM` queimados, `max_supply` opcional), cunhagem de NFTs (`10 PUDIM` queimados, hash SHA-256 obrigatória), transferência gratuita, atualização de URI mantendo hash e criador imutáveis (`NFT_UPDATE_URI`) e queima (`NFT_BURN`).
+- **Marketplace descentralizado**: listagem pública ou restrita (até `5` compradores permitidos) com compra atômica na mesma transação via `P2SH(OP_TRUE)` (`MARKET_LIST`, `MARKET_CANCEL`, `MARKET_BUY`).
+- **Trocas atômicas (`ASSET_TRADE` via PSBT)**: troca estilo Steam de até `10` NFTs + PUDIM opcional entre dois usuários na mesma transação (`createtradeoffer`, `inspecttradeoffer`, `accepttradeoffer`).
+- **Perfis e bio on-chain**: busca de usuários por `@handle` ou endereço e bio opcional vinculada diretamente ao endereço (`PROFILE_SET_BIO`, até `250` bytes UTF-8, sem taxa de queima).
 
-The https://github.com/litecoin-project/gui repository is used exclusively for the
-development of the GUI. Its master branch is identical in all monotree
-repositories. Release branches and tags do not exist, so please do not fork
-that repository unless it is for development reasons.
+---
 
-The contribution workflow is described in [CONTRIBUTING.md](CONTRIBUTING.md)
-and useful hints for developers can be found in [doc/developer-notes.md](doc/developer-notes.md).
+## Compilação com Docker
 
-The developer [mailing list](https://groups.google.com/forum/#!forum/litecoin-dev)
-should be used to discuss complicated or controversial changes before working
-on a patch set.
+O repositório inclui um ambiente portátil de build em `docker/` com scripts prontos para Windows, Linux, ARM64 e ARM32:
 
-Developer IRC can be found on Freenode at #litecoin-dev.
+### Windows (PowerShell)
+```powershell
+.\build.ps1 -Target windows       # pudimcoind.exe, pudimcoin-cli.exe, pudimcoin-qt.exe
+.\build.ps1 -Target linux         # Linux x86_64
+.\build.ps1 -Target linux-arm64   # Linux ARM64 (aarch64)
+.\build.ps1 -Target linux-armhf   # Linux ARM32 (armhf)
+.\build.ps1 -Target all           # Windows + Linux x64
+.\build.ps1 -Target all-arch      # Todas as arquiteturas
+```
 
-Testing
--------
+### Linux / macOS
+```bash
+./build.sh windows
+./build.sh linux --no-qt
+./build.sh linux-arm64
+./build.sh all-arch
+```
 
-Testing and code review is the bottleneck for development; we get more pull
-requests than we can review and test on short notice. Please be patient and help out by testing
-other people's pull requests, and remember this is a security-critical project where any mistake might cost people
-lots of money.
+Os binários gerados ficam em `build-output/<alvo>/`.
 
-### Automated Testing
+---
 
-Developers are strongly encouraged to write [unit tests](src/test/README.md) for new code, and to
-submit new unit tests for old code. Unit tests can be compiled and run
-(assuming they weren't disabled in configure) with: `make check`. Further details on running
-and extending unit tests can be found in [/src/test/README.md](/src/test/README.md).
+## Ecossistema Pudimcoin
 
-There are also [regression and integration tests](/test), written
-in Python, that are run automatically on the build server.
-These tests can be run (if the [test dependencies](/test) are installed) with: `test/functional/test_runner.py`
+- **Carteira Web / PWA**: [github.com/pudimcoin/pudimcoin-wallet](https://github.com/pudimcoin/pudimcoin-wallet)
+- **Pool de Mineração (backend)**: [github.com/pudimcoin/miningcore](https://github.com/pudimcoin/miningcore)
+- **Pool de Mineração (interface)**: [github.com/pudimcoin/miningcore-ui](https://github.com/pudimcoin/miningcore-ui)
+- **Mineradores oficiais (Scrypt)**:
+  - CPU: [cpuminer-opt (releases)](https://github.com/pudimcoin/cpuminer-opt/releases/latest)
+  - GPU NVIDIA (CUDA): [ccminer (releases)](https://github.com/pudimcoin/ccminer/releases/latest)
+  - GPU AMD / OpenCL: [sgminer (releases)](https://github.com/pudimcoin/sgminer/releases/latest)
 
-The Travis CI system makes sure that every pull request is built for Windows, Linux, and macOS, and that unit/sanity tests are run automatically.
+---
 
-### Manual Quality Assurance (QA) Testing
+## Testes
 
-Changes should be tested by somebody other than the developer who wrote the
-code. This is especially important for large or high-risk changes. It is useful
-to add a test plan to the pull request description if testing the changes is
-not straightforward.
+Testes unitários e de integração (quando habilitados no build):
 
-Translations
-------------
+```bash
+make check
+test/functional/test_runner.py
+```
 
-We only accept translation fixes that are submitted through [Bitcoin Core's Transifex page](https://explore.transifex.com/bitcoin/bitcoin/).
-Translations are converted to Litecoin periodically.
+Para validar rapidamente em rede local isolada, inicie o nó com `-regtest`.
 
-Translations are periodically pulled from Transifex and merged into the git repository. See the
-[translation process](doc/translation_process.md) for details on how this works.
+---
 
-**Important**: We do not accept translation changes as GitHub pull requests because the next
-pull from Transifex would automatically overwrite them again.
+## Licença
+
+Pudimcoin Core é distribuído sob a licença **MIT**. Consulte [COPYING](COPYING) para mais detalhes.
+
+Baseado em [Litecoin Core](https://github.com/litecoin-project/litecoin) e [Bitcoin Core](https://github.com/bitcoin/bitcoin).
+
+---
+
+## Inicialização pela primeira vez
+
+Para configurar o bloco gênese, os nodes iniciais (`DNS seeds` / `fixed seeds`), compilar os binários e subir a rede do zero, siga [doc/LAUNCH-GUIDE.md](doc/LAUNCH-GUIDE.md).
