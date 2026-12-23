@@ -192,6 +192,21 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     m_immature_label_box = wrapWithBadge(ui->labelImmatureText, tr("Em liberação (mineração)"),
                                          tr("Moedas recém-mineradas aguardando blocos de maturação para poderem ser gastas."));
 
+    m_other_addrs_label_box = GUIUtil::createInfoLabel(
+        tr("Outros endereços"),
+        tr("Saldo em outros endereços (ou endereços de troco) desta carteira. O saldo exibido acima refere-se apenas ao endereço principal."),
+        true, false, ui->frame);
+    m_other_addrs_value = new QLabel(ui->frame);
+    m_other_addrs_value->setFont(ui->labelBalance->font());
+    m_other_addrs_value->setCursor(Qt::IBeamCursor);
+    m_other_addrs_value->setAlignment(Qt::AlignRight | Qt::AlignTrailing | Qt::AlignVCenter);
+    m_other_addrs_value->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::TextSelectableByKeyboard | Qt::TextSelectableByMouse);
+    m_other_addrs_value->setToolTip(tr("Total em outros endereços desta carteira (excluindo o endereço principal e ativos/handles)."));
+    m_other_addrs_label_box->setVisible(false);
+    m_other_addrs_value->setVisible(false);
+    ui->gridLayout->addWidget(m_other_addrs_label_box, 6, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    ui->gridLayout->addWidget(m_other_addrs_value, 6, 1, Qt::AlignRight | Qt::AlignVCenter);
+
     setupIdentityCard();
 }
 
@@ -313,6 +328,9 @@ void OverviewPage::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
     refreshIdentityCard();
+    if (walletModel && m_balances.balance != -1) {
+        setBalance(m_balances);
+    }
 }
 
 void OverviewPage::handleTransactionClicked(const QModelIndex &index)
@@ -350,33 +368,38 @@ void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
 {
     int unit = walletModel->getOptionsModel()->getDisplayUnit();
     m_balances = balances;
-    if (walletModel->wallet().isLegacy()) {
-        if (walletModel->wallet().privateKeysDisabled()) {
-            ui->labelBalance->setText(BitcoinUnits::formatWithPrivacy(unit, balances.watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-            ui->labelUnconfirmed->setText(BitcoinUnits::formatWithPrivacy(unit, balances.unconfirmed_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-            ui->labelImmature->setText(BitcoinUnits::formatWithPrivacy(unit, balances.immature_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-            ui->labelTotal->setText(BitcoinUnits::formatWithPrivacy(unit, balances.watch_only_balance + balances.unconfirmed_watch_only_balance + balances.immature_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-        } else {
-            ui->labelBalance->setText(BitcoinUnits::formatWithPrivacy(unit, balances.balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-            ui->labelUnconfirmed->setText(BitcoinUnits::formatWithPrivacy(unit, balances.unconfirmed_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-            ui->labelImmature->setText(BitcoinUnits::formatWithPrivacy(unit, balances.immature_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-            ui->labelTotal->setText(BitcoinUnits::formatWithPrivacy(unit, balances.balance + balances.unconfirmed_balance + balances.immature_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+    bool showPending = false;
+    bool showWatchOnlyPending = balances.unconfirmed_watch_only_balance != 0;
+    bool showImmature = false;
+    bool showWatchOnlyImmature = balances.immature_watch_only_balance != 0;
+    bool showOther = false;
+
+    if (walletModel->wallet().privateKeysDisabled()) {
+        ui->labelBalance->setText(BitcoinUnits::formatWithPrivacy(unit, balances.watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+        ui->labelUnconfirmed->setText(BitcoinUnits::formatWithPrivacy(unit, balances.unconfirmed_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+        ui->labelImmature->setText(BitcoinUnits::formatWithPrivacy(unit, balances.immature_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+        ui->labelTotal->setText(BitcoinUnits::formatWithPrivacy(unit, balances.watch_only_balance + balances.unconfirmed_watch_only_balance + balances.immature_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+    } else {
+        const interfaces::PrimaryAddressBalances primary = walletModel->getPrimaryAddressBalances();
+        ui->labelBalance->setText(BitcoinUnits::formatWithPrivacy(unit, primary.available, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+        ui->labelUnconfirmed->setText(BitcoinUnits::formatWithPrivacy(unit, primary.pending, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+        ui->labelImmature->setText(BitcoinUnits::formatWithPrivacy(unit, primary.immature, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+        ui->labelTotal->setText(BitcoinUnits::formatWithPrivacy(unit, primary.available + primary.pending + primary.immature, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+        showPending = primary.pending != 0;
+        showImmature = primary.immature != 0;
+        showOther = primary.other_total > 0;
+        if (m_other_addrs_value) {
+            m_other_addrs_value->setText(BitcoinUnits::formatWithPrivacy(unit, primary.other_total, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
+        }
+
+        if (walletModel->wallet().isLegacy()) {
             ui->labelWatchAvailable->setText(BitcoinUnits::formatWithPrivacy(unit, balances.watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
             ui->labelWatchPending->setText(BitcoinUnits::formatWithPrivacy(unit, balances.unconfirmed_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
             ui->labelWatchImmature->setText(BitcoinUnits::formatWithPrivacy(unit, balances.immature_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
             ui->labelWatchTotal->setText(BitcoinUnits::formatWithPrivacy(unit, balances.watch_only_balance + balances.unconfirmed_watch_only_balance + balances.immature_watch_only_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
         }
-    } else {
-        ui->labelBalance->setText(BitcoinUnits::formatWithPrivacy(unit, balances.balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-        ui->labelUnconfirmed->setText(BitcoinUnits::formatWithPrivacy(unit, balances.unconfirmed_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-        ui->labelImmature->setText(BitcoinUnits::formatWithPrivacy(unit, balances.immature_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
-        ui->labelTotal->setText(BitcoinUnits::formatWithPrivacy(unit, balances.balance + balances.unconfirmed_balance + balances.immature_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
     }
-    // only show pending / immature balances when non-zero to keep the view simple for everyday users
-    bool showPending = balances.unconfirmed_balance != 0;
-    bool showWatchOnlyPending = balances.unconfirmed_watch_only_balance != 0;
-    bool showImmature = balances.immature_balance != 0;
-    bool showWatchOnlyImmature = balances.immature_watch_only_balance != 0;
+
     bool showTotal = showPending || showWatchOnlyPending || showImmature || showWatchOnlyImmature;
 
     ui->labelUnconfirmed->setVisible(showPending || showWatchOnlyPending);
@@ -392,6 +415,9 @@ void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
     ui->labelTotal->setVisible(showTotal);
     ui->lineWatchBalance->setVisible(showTotal && walletModel->wallet().haveWatchOnly() && !walletModel->wallet().privateKeysDisabled());
     ui->labelWatchTotal->setVisible(showTotal && walletModel->wallet().haveWatchOnly() && !walletModel->wallet().privateKeysDisabled());
+
+    if (m_other_addrs_label_box) m_other_addrs_label_box->setVisible(showOther);
+    if (m_other_addrs_value) m_other_addrs_value->setVisible(showOther);
 }
 
 // show/hide watch-only labels
@@ -445,7 +471,12 @@ void OverviewPage::setWalletModel(WalletModel *model)
         interfaces::WalletBalances balances = wallet.getBalances();
         setBalance(balances);
         connect(model, &WalletModel::balanceChanged, this, &OverviewPage::setBalance);
-        connect(model, &WalletModel::primaryIdentityChanged, this, &OverviewPage::refreshIdentityCard);
+        connect(model, &WalletModel::primaryIdentityChanged, this, [this]() {
+            refreshIdentityCard();
+            if (m_balances.balance != -1) {
+                setBalance(m_balances);
+            }
+        });
 
         connect(model->getOptionsModel(), &OptionsModel::displayUnitChanged, this, &OverviewPage::updateDisplayUnit);
 

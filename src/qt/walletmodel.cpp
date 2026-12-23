@@ -690,6 +690,22 @@ void WalletModel::setPrimaryAddress(const QString& address)
     Q_EMIT primaryIdentityChanged();
 }
 
+interfaces::PrimaryAddressBalances WalletModel::getPrimaryAddressBalances()
+{
+    if (!m_wallet) return {};
+    const QString primaryAddr = getPrimaryAddress();
+    const CTxDestination dest = primaryAddr.isEmpty() ? CTxDestination(CNoDestination()) : DecodeDestination(primaryAddr.toStdString());
+    return m_wallet->getPrimaryAddressBalances(dest);
+}
+
+void WalletModel::applyPrimaryAddressCoinControl(CCoinControl& coin_control)
+{
+    if (!m_wallet) return;
+    const QString primaryAddr = getPrimaryAddress();
+    const CTxDestination dest = primaryAddr.isEmpty() ? CTxDestination(CNoDestination()) : DecodeDestination(primaryAddr.toStdString());
+    m_wallet->selectPrimaryAddressCoins(dest, coin_control);
+}
+
 QString WalletModel::getPrimaryHandle() const
 {
     if (!m_wallet || !assets::g_assetdb) return QString();

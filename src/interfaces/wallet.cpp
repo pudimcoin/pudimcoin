@@ -5,6 +5,8 @@
 #include <interfaces/wallet.h>
 
 #include <amount.h>
+#include <assets/assetdb.h>
+#include <assets/protocol.h>
 #include <interfaces/chain.h>
 #include <interfaces/handler.h>
 #include <policy/fees.h>
@@ -18,6 +20,7 @@
 #include <util/ref.h>
 #include <util/system.h>
 #include <util/ui_change_type.h>
+#include <wallet/coincontrol.h>
 #include <wallet/context.h>
 #include <wallet/feebumper.h>
 #include <wallet/fees.h>
@@ -452,6 +455,129 @@ public:
     CAmount getAvailableBalance(const CCoinControl& coin_control) override
     {
         return m_wallet->GetAvailableBalance(&coin_control);
+    }
+    static bool IsProtectedAssetOutPoint(const CWalletTx& wtx, const COutPoint& outpt, int nDepth)
+    {
+        if (!assets::g_assetdb) return false;
+        if (assets::g_assetdb->IsAssetOutPoint(outpt)) return true;
+        if (nDepth == 0 && wtx.tx) {
+            int op_idx = -1;
+            assets::AssetPayload payload;
+            std::string parse_err;
+            if (assets::FindAssetOpReturn(*wtx.tx, op_idx, payload, parse_err) == assets::ParseStatus::OK) {
+                const bool has_vout1_asset = (payload.opcode != assets::AssetOpCode::HANDLE_BURN &&
+                                              payload.opcode != assets::AssetOpCode::HANDLE_REJECT &&
+                                              payload.opcode != assets::AssetOpCode::NFT_BURN &&
+                                              payload.opcode != assets::AssetOpCode::PROFILE_SET_BIO);
+                const bool has_vout2_asset = (payload.opcode == assets::AssetOpCode::HANDLE_TRANSFER) ||
+                                             (payload.opcode == assets::AssetOpCode::MARKET_LIST) ||
+                                             (payload.opcode == assets::AssetOpCode::NFT_MINT && payload.has_collection);
+                const bool is_trade_asset = (payload.opcode == assets::AssetOpCode::ASSET_TRADE &&
+                                             outpt.n >= 1 && outpt.n <= payload.trade_nft_ids.size());
+                if ((has_vout1_asset && outpt.n == 1) || (has_vout2_asset && outpt.n == 2) || is_trade_asset) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    PrimaryAddressBalances getPrimaryAddressBalances(const CTxDestination& primary_dest) override
+    {
+        PrimaryAddressBalances result;
+        const bool has_primary = IsValidDestination(primary_dest);
+        const CScript primary_script = has_primary ? GetScriptForDestination(primary_dest) : CScript();
+
+        LOCK(m_wallet->cs_wallet);
+        std::set<uint256> trusted_parents;
+        for (const auto& entry : m_wallet->mapWallet) {
+            const CWalletTx& wtx = entry.second;
+            const int nDepth = wtx.GetDepthInMainChain();
+            if (nDepth < 0) continue;
+            if (nDepth == 0 && !wtx.InMempool()) continue;
+
+            const bool is_immature = wtx.IsImmature();
+            const bool is_trusted = !is_immature && m_wallet->IsTrusted(wtx, trusted_parents);
+
+            for (const CTxOutput& output : wtx.GetOutputs()) {
+                const OutputIndex& idx = output.GetIndex();
+                if (m_wallet->IsSpent(idx)) continue;
+                if (m_wallet->IsMine(output) != ISMINE_SPENDABLE) continue;
+
+                const CAmount value = m_wallet->GetValue(output);
+                if (value <= 0) continue;
+
+                bool is_primary = false;
+                bool is_asset = false;
+                if (!output.IsMWEB()) {
+                    const COutPoint& outpt = boost::get<COutPoint>(idx);
+                    if (wtx.tx && outpt.n < wtx.tx->vout.size()) {
+                        is_primary = has_primary && (wtx.tx->vout[outpt.n].scriptPubKey == primary_script);
+                    }
+                    is_asset = IsProtectedAssetOutPoint(wtx, outpt, nDepth);
+                }
+
+                if (is_asset) continue;
+
+                if (is_immature) {
+                    if (is_primary) result.immature += value;
+                    else result.other_total += value;
+                } else if (is_trusted) {
+                    if (is_primary) {
+                        if (!m_wallet->IsLockedCoin(idx)) result.available += value;
+                    } else {
+                        result.other_total += value;
+                    }
+                } else if (nDepth == 0 && wtx.InMempool()) {
+                    if (is_primary) result.pending += value;
+                    else result.other_total += value;
+                }
+            }
+        }
+        return result;
+    }
+    void selectPrimaryAddressCoins(const CTxDestination& primary_dest, CCoinControl& coin_control) override
+    {
+        coin_control.m_add_inputs = false;
+        coin_control.fAllowOtherInputs = false;
+        if (!IsValidDestination(primary_dest)) return;
+
+        if (!IsValidDestination(coin_control.destChange)) {
+            coin_control.destChange = primary_dest;
+        }
+        const CScript primary_script = GetScriptForDestination(primary_dest);
+
+        LOCK(m_wallet->cs_wallet);
+        std::set<uint256> trusted_parents;
+        for (const auto& entry : m_wallet->mapWallet) {
+            const CWalletTx& wtx = entry.second;
+            if (!m_wallet->chain().checkFinalTx(*wtx.tx)) continue;
+            if (wtx.IsImmature()) continue;
+
+            const int nDepth = wtx.GetDepthInMainChain();
+            if (nDepth < 0) continue;
+            if (nDepth == 0 && !wtx.InMempool()) continue;
+
+            bool safeTx = m_wallet->IsTrusted(wtx, trusted_parents);
+            if (nDepth == 0 && (wtx.mapValue.count("replaces_txid") || wtx.mapValue.count("replaced_by_txid"))) {
+                safeTx = false;
+            }
+            if (!safeTx) continue;
+            if (nDepth < coin_control.m_min_depth || nDepth > coin_control.m_max_depth) continue;
+
+            for (const CTxOutput& output : wtx.GetOutputs()) {
+                if (output.IsMWEB()) continue;
+                const OutputIndex& idx = output.GetIndex();
+                if (m_wallet->IsLockedCoin(idx) || m_wallet->IsSpent(idx)) continue;
+                if (m_wallet->IsMine(output) != ISMINE_SPENDABLE) continue;
+
+                const COutPoint& outpt = boost::get<COutPoint>(idx);
+                if (!wtx.tx || outpt.n >= wtx.tx->vout.size()) continue;
+                if (wtx.tx->vout[outpt.n].scriptPubKey != primary_script) continue;
+                if (IsProtectedAssetOutPoint(wtx, outpt, nDepth)) continue;
+
+                coin_control.Select(idx);
+            }
+        }
     }
     isminetype txinIsMine(const CTxInput& txin) override
     {

@@ -44,6 +44,7 @@ namespace interfaces {
 class Handler;
 struct WalletAddress;
 struct WalletBalances;
+struct PrimaryAddressBalances;
 struct WalletTx;
 struct WalletTxOut;
 struct WalletTxStatus;
@@ -227,6 +228,12 @@ public:
     //! Get available balance.
     virtual CAmount getAvailableBalance(const CCoinControl& coin_control) = 0;
 
+    //! Get balance scoped to the primary address plus total on other wallet addresses.
+    virtual PrimaryAddressBalances getPrimaryAddressBalances(const CTxDestination& primary_dest) = 0;
+
+    //! Restrict coin selection to spendable non-asset UTXOs on the primary address.
+    virtual void selectPrimaryAddressCoins(const CTxDestination& primary_dest, CCoinControl& coin_control) = 0;
+
     //! Return whether transaction input belongs to wallet.
     virtual isminetype txinIsMine(const CTxInput& txin) = 0;
 
@@ -386,6 +393,15 @@ struct WalletBalances
                unconfirmed_watch_only_balance != prev.unconfirmed_watch_only_balance ||
                immature_watch_only_balance != prev.immature_watch_only_balance;
     }
+};
+
+//! Balances scoped to a primary address plus funds remaining on other wallet addresses.
+struct PrimaryAddressBalances
+{
+    CAmount available = 0;
+    CAmount pending = 0;
+    CAmount immature = 0;
+    CAmount other_total = 0;
 };
 
 //! Wallet transaction output.

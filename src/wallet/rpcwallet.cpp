@@ -4751,6 +4751,16 @@ RPCHelpMan removeprunedfunds();
 RPCHelpMan importmulti();
 RPCHelpMan importdescriptors();
 
+static void SetAssetChangeDest(const CWallet* pwallet, CCoinControl& cc, const CScript& script)
+{
+    if (script.empty()) return;
+    CTxDestination dest;
+    if (ExtractDestination(script, dest) && IsValidDestination(dest) &&
+        pwallet->IsMine(DestinationAddr(script)) != ISMINE_NO) {
+        cc.destChange = dest;
+    }
+}
+
 static RPCHelpMan registerhandle()
 {
     return RPCHelpMan{"registerhandle",
@@ -4842,6 +4852,7 @@ static RPCHelpMan registerhandle()
             recipients.push_back({DestinationAddr(dest), assets::ASSET_UTXO_VALUE, false});
 
             CCoinControl coin_control;
+            SetAssetChangeDest(pwallet, coin_control, GetScriptForDestination(dest));
             CAmount nFeeRequired = 0;
             int nChangePosRet = 2;
             bilingual_str error;
@@ -4941,6 +4952,7 @@ static RPCHelpMan transferhandle()
             CCoinControl coin_control;
             coin_control.Select(rec.outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, rec.owner_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 3;
@@ -5019,6 +5031,7 @@ static RPCHelpMan burnhandle()
             CCoinControl coin_control;
             coin_control.Select(rec.outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, rec.owner_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 1;
@@ -5132,6 +5145,7 @@ static RPCHelpMan accepthandle()
             CCoinControl coin_control;
             coin_control.Select(rec.offer_outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, GetScriptForDestination(dest));
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 2;
@@ -5207,6 +5221,7 @@ static RPCHelpMan rejecthandle()
             CCoinControl coin_control;
             coin_control.Select(rec.offer_outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, rec.pending_target);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 1;
@@ -5282,6 +5297,7 @@ static RPCHelpMan cancelhandletransfer()
             CCoinControl coin_control;
             coin_control.Select(rec.outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, rec.owner_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 2;
@@ -5490,6 +5506,7 @@ static RPCHelpMan createcollection()
             recipients.push_back({DestinationAddr(dest), assets::ASSET_UTXO_VALUE, false});
 
             CCoinControl coin_control;
+            SetAssetChangeDest(pwallet, coin_control, GetScriptForDestination(dest));
             CAmount nFeeRequired = 0;
             int nChangePosRet = 2;
             bilingual_str error;
@@ -5634,6 +5651,9 @@ static RPCHelpMan mintnft()
                 coin_control.Select(col.outpoint);
                 coin_control.fAllowOtherInputs = true;
                 nChangePosRet = 3;
+                SetAssetChangeDest(pwallet, coin_control, col.creator_script);
+            } else {
+                SetAssetChangeDest(pwallet, coin_control, GetScriptForDestination(dest));
             }
 
             CAmount nFeeRequired = 0;
@@ -5725,6 +5745,7 @@ static RPCHelpMan transfernft()
             CCoinControl coin_control;
             coin_control.Select(rec.outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, rec.owner_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 2;
@@ -5798,6 +5819,7 @@ static RPCHelpMan burnnft()
             CCoinControl coin_control;
             coin_control.Select(rec.outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, rec.owner_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 1;
@@ -5877,6 +5899,7 @@ static RPCHelpMan updatenfturi()
             CCoinControl coin_control;
             coin_control.Select(rec.outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, rec.owner_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 2;
@@ -6180,6 +6203,7 @@ static RPCHelpMan listnftforsale()
             CCoinControl coin_control;
             coin_control.Select(rec.outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, rec.owner_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 3;
@@ -6249,6 +6273,7 @@ static RPCHelpMan cancellisting()
             CCoinControl coin_control;
             coin_control.Select(listing.seller_outpoint);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, listing.seller_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 2;
@@ -6369,6 +6394,7 @@ static RPCHelpMan buynft()
             recipients.push_back({DestinationAddr(listing.seller_script), listing.price, false});
 
             CCoinControl coin_control;
+            SetAssetChangeDest(pwallet, coin_control, buyer_script);
             CAmount nFeeRequired = 0;
             int nChangePosRet = 3;
             bilingual_str error;
@@ -6555,6 +6581,7 @@ static RPCHelpMan createtradeoffer()
                 coin_control.Select(r.outpoint);
             }
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, my_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = static_cast<int>(recipients.size());
@@ -6920,6 +6947,7 @@ static RPCHelpMan setprofilebio()
                 std::vector<CRecipient> fund_recips;
                 fund_recips.push_back({DestinationAddr(target_script), 10 * assets::ASSET_UTXO_VALUE, false});
                 CCoinControl fund_cc;
+                SetAssetChangeDest(pwallet, fund_cc, target_script);
                 CAmount fund_fee = 0;
                 int fund_change_pos = 1;
                 bilingual_str fund_err;
@@ -6956,6 +6984,7 @@ static RPCHelpMan setprofilebio()
             CCoinControl coin_control;
             coin_control.Select(owner_proof_utxo);
             coin_control.fAllowOtherInputs = true;
+            SetAssetChangeDest(pwallet, coin_control, target_script);
 
             CAmount nFeeRequired = 0;
             int nChangePosRet = 2;

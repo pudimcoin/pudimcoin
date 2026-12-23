@@ -70,6 +70,8 @@ private:
     QPushButton* m_change_addr_btn{nullptr};
     QWidget* m_pending_label_box{nullptr};
     QWidget* m_immature_label_box{nullptr};
+    QWidget* m_other_addrs_label_box{nullptr};
+    QLabel* m_other_addrs_value{nullptr};
     QString m_primary_nick;
     QString m_primary_addr;
 

@@ -151,6 +151,8 @@ public:
     QString getDisplayName() const;
     QString getPrimaryAddress();
     void setPrimaryAddress(const QString& address);
+    interfaces::PrimaryAddressBalances getPrimaryAddressBalances();
+    void applyPrimaryAddressCoinControl(CCoinControl& coin_control);
     QString getPrimaryHandle() const;
     void setPrimaryHandle(const QString& handle);
     QString getPendingHandleForAddress(const QString& address) const;

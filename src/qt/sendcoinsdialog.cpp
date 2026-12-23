@@ -174,6 +174,9 @@ void SendCoinsDialog::setModel(WalletModel *_model)
         interfaces::WalletBalances balances = _model->wallet().getBalances();
         setBalance(balances);
         connect(_model, &WalletModel::balanceChanged, this, &SendCoinsDialog::setBalance);
+        connect(_model, &WalletModel::primaryIdentityChanged, this, [this]() {
+            if (model) setBalance(model->wallet().getBalances());
+        });
         connect(_model->getOptionsModel(), &OptionsModel::displayUnitChanged, this, &SendCoinsDialog::updateDisplayUnit);
         updateDisplayUnit();
 
@@ -309,9 +312,13 @@ bool SendCoinsDialog::PrepareSendText(QString& question_string, QString& informa
     m_current_transaction = MakeUnique<WalletModelTransaction>(recipients);
     WalletModel::SendCoinsReturn prepareStatus;
 
-    updateCoinControlState(*m_coin_control);
+    CCoinControl send_cc = *m_coin_control;
+    updateCoinControlState(send_cc);
+    if (!send_cc.HasSelected() && !model->wallet().privateKeysDisabled()) {
+        model->applyPrimaryAddressCoinControl(send_cc);
+    }
 
-    prepareStatus = model->prepareTransaction(*m_current_transaction, *m_coin_control);
+    prepareStatus = model->prepareTransaction(*m_current_transaction, send_cc);
 
     // process prepareStatus and on error generate message shown to user
     processSendCoinsReturn(prepareStatus,
@@ -666,6 +673,8 @@ void SendCoinsDialog::setBalance(const interfaces::WalletBalances& balances)
         if (model->wallet().privateKeysDisabled()) {
             balance = balances.watch_only_balance;
             ui->labelBalanceName->setText(tr("Watch-only balance:"));
+        } else if (!m_coin_control->HasSelected()) {
+            balance = model->getPrimaryAddressBalances().available;
         }
         ui->labelBalance->setText(BitcoinUnits::formatWithUnit(model->getOptionsModel()->getDisplayUnit(), balance));
     }
@@ -746,15 +755,18 @@ void SendCoinsDialog::on_buttonMinimizeFee_clicked()
 
 void SendCoinsDialog::useAvailableBalance(SendCoinsEntry* entry)
 {
+    CCoinControl send_cc = *m_coin_control;
     // Include watch-only for wallets without private key
-    m_coin_control->fAllowWatchOnly = model->wallet().privateKeysDisabled();
+    send_cc.fAllowWatchOnly = model->wallet().privateKeysDisabled();
 
     if (ui->pushButtonMWEBPegOut->isChecked()) {
-        m_coin_control->fPegOut = true;
+        send_cc.fPegOut = true;
+    } else if (!send_cc.HasSelected() && !model->wallet().privateKeysDisabled()) {
+        model->applyPrimaryAddressCoinControl(send_cc);
     }
 
     // Calculate available amount to send.
-    CAmount amount = model->wallet().getAvailableBalance(*m_coin_control);
+    CAmount amount = model->wallet().getAvailableBalance(send_cc);
     for (int i = 0; i < ui->entries->count(); ++i) {
         SendCoinsEntry* e = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(i)->widget());
         if (e && !e->isHidden() && e != entry) {
@@ -898,6 +910,7 @@ void SendCoinsDialog::coinControlFeatureChanged(bool checked)
         m_coin_control->SetNull();
 
     coinControlUpdateLabels();
+    if (model) setBalance(model->wallet().getBalances());
 }
 
 // Coin Control: button inputs -> show actual coin control dialog
@@ -906,6 +919,7 @@ void SendCoinsDialog::coinControlButtonClicked()
     CoinControlDialog dlg(*m_coin_control, model, platformStyle);
     dlg.exec();
     coinControlUpdateLabels();
+    if (model) setBalance(model->wallet().getBalances());
 }
 
 // Coin Control: checkbox custom change address
