@@ -1750,6 +1750,21 @@ bool AppInitMain(const util::Ref& context, NodeContext& node, interfaces::BlockA
                 LOCK(cs_main);
 
                 for (CChainState* chainstate : chainman.GetAll()) {
+                    if (&::ChainstateActive() == chainstate && assets::g_assetdb) {
+                        const int active_height = chainstate->m_chain.Tip() ? chainstate->m_chain.Height() : -1;
+                        std::string asset_err;
+                        if (!assets::g_assetdb->ReconcileWithChain(
+                                active_height,
+                                [&](int h) { return chainstate->m_chain[h]->GetBlockHash(); },
+                                [&](int h, CBlock& blk) { return ReadBlockFromDisk(blk, chainstate->m_chain[h], chainparams.GetConsensus()); },
+                                asset_err)) {
+                            LogPrintf("ERROR: AssetDB ReconcileWithChain failed: %s\n", asset_err);
+                            strLoadError = _("Corrupted block database detected");
+                            failed_verification = true;
+                            break;
+                        }
+                    }
+
                     if (!is_coinsview_empty(chainstate)) {
                         uiInterface.InitMessage(_("Verifying blocks...").translated);
                         if (fHavePruned && args.GetArg("-checkblocks", DEFAULT_CHECKBLOCKS) > MIN_BLOCKS_TO_KEEP) {
@@ -1777,20 +1792,6 @@ bool AppInitMain(const util::Ref& context, NodeContext& node, interfaces::BlockA
                             strLoadError = _("Corrupted block database detected");
                             failed_verification = true;
                             break;
-                        }
-
-                        if (&::ChainstateActive() == chainstate && assets::g_assetdb && chainstate->m_chain.Tip()) {
-                            std::string asset_err;
-                            if (!assets::g_assetdb->ReconcileWithChain(
-                                    chainstate->m_chain.Height(),
-                                    [&](int h) { return chainstate->m_chain[h]->GetBlockHash(); },
-                                    [&](int h, CBlock& blk) { return ReadBlockFromDisk(blk, chainstate->m_chain[h], chainparams.GetConsensus()); },
-                                    asset_err)) {
-                                LogPrintf("ERROR: AssetDB ReconcileWithChain failed: %s\n", asset_err);
-                                strLoadError = _("Corrupted block database detected");
-                                failed_verification = true;
-                                break;
-                            }
                         }
                     }
                 }
